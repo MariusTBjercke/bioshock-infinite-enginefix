@@ -1,0 +1,38 @@
+# Build output and release zips
+build/
+dist/
+*.obj
+*.exe
+*.dll
+*.asi
+*.lib
+*.exp
+*.pdb
+
+# Game binaries and third-party tools: never commit (see AGENTS.md, Research setup)
+tools/ghidra-inputs/
+tools/steamless/
+tools/game-files/
+
+# Runtime logs, dumps and save data (validation logs are kept on purpose)
+*.log
+!docs/validation/*.log
+*.dmp
+*.sav
+*.bmp
+
+# Editors / OS
+.vs/
+.vscode/
+.idea/
+.claude/settings.local.json
+Thumbs.db
+desktop.ini
+
+# Personal notes: plans, status, handoffs, Nexus drafts. What others can use goes to
+# docs/fixes, docs/research.md or docs/validation instead.
+docs/local/
+docs/plans/
+
+# Python bytecode
+__pycache__/

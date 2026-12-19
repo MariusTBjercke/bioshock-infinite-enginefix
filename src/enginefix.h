@@ -1,0 +1,24 @@
+// Shared between the parts of the plugin. Set up in DllMain before any hook can run.
+#pragma once
+
+#include <windows.h>
+#include <stdint.h>
+
+extern uintptr_t g_base, g_end;   // BioShockInfinite.exe in memory
+extern int g_build;               // index into k_builds, -1 = not recognised
+
+void logf_(const char* fmt, ...);
+void where_is(DWORD addr, char* out, size_t cap);   // takes the loader lock: worker thread only
+
+// Redirects an ntdll system call stub. Returns a function that does the original call, NULL
+// (and logs) when the stub is not the plain one.
+void* hook_syscall(const char* name, void* hook);
+
+// thread_stacks.c: [fixes] thread_stacks
+void thread_stacks_install(int stack_kb, int game_stack_kb);
+void thread_stacks_tick(void);                 // worker thread
+
+// memory_log.c: [diagnostics] memory_log
+void memory_log_install(int mode);
+void memory_log_tick(void);                    // worker thread
+void memory_describe(char* out, size_t cap);   // one line about the address space, no heap use
