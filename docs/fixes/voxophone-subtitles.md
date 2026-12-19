@@ -15,14 +15,21 @@ and when it stops, and the manager's config has `AudioLogColor`, `AudioLogPriori
 `DefaultAudioLogTime`. None of the three callers of "add subtitle" is the recording queue, so the
 manager never gets a text. Read from the code; the config keys suggest it was planned.
 
+The manager also sleeps: the game asks its `IsTickable` every frame, and the answer is no unless it
+has subtitles of its own. Without a change there, nothing can show until someone speaks.
+
 ## Change
 
-Two vtable slots are redirected, after checking what they hold:
+Three vtable slots are redirected, after checking what they hold:
 
 | What | Slot RVA | Function RVA |
 |---|---|---|
 | Queue's sound listener, duration known | `0xFBEAFC` | `0x8703E0` |
 | Subtitle manager, tick | `0x100F62C` | `0x9FDF10` |
+| Subtitle manager, is tickable | `0x100F630` | `0x9FC9C0` |
+
+While a recording plays, `IsTickable` also answers yes when there is a HUD. On those extra ticks only
+this code runs; the game's own tick is skipped, because the game would not have run it.
 
 Each tick, while a recording plays and the subtitle option is on:
 
@@ -41,7 +48,10 @@ an exception in this code turns it off for the session.
 
 - All 155 transcripts of the game and its three story DLCs split without a lost word
   (`build.bat test`, then the stand-in with a transcript file).
-- Both slots hooked and the main menu reached, 2026-12-19.
-- Not yet seen: a recording with text in the game, DLC recordings, other languages.
+- In play, 2026-12-19, first version: no text until Booker spoke 14.7 s into a 22.6 s recording, then
+  the end of the recording's text. Drawing and the return after dialogue work; the sleeping manager
+  was the fault.
+- With `IsTickable` redirected: all three slots hooked and a save loaded, 2026-12-19.
+- Not yet seen: text from the start of a recording, DLC recordings, other languages.
 
 In the log: `voxophone: playing ...` with length and caption count, the first position, and the end.
