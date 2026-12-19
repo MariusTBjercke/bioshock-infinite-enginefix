@@ -56,6 +56,9 @@ static int cfg_stack_kb = 1024;     // [fixes] thread_stack_kb
 static int cfg_game_stack_kb = 2048;// [fixes] game_thread_stack_kb
 static int cfg_voxophones = 1;      // [subtitles] voxophones
 static int cfg_vox_colour;          // [subtitles] voxophone_color, RRGGBB
+static int cfg_quicksave;           // [quicksave] enabled
+static int cfg_save_key;            // [quicksave] save_key, virtual key code
+static int cfg_load_key;            // [quicksave] load_key
 static int cfg_crash_dump = 1;      // [diagnostics] crash_dump: 0 off, 1 small dump, 2 full dump
 static int cfg_memory_log = 1;      // [diagnostics] memory_log: 0 off, 1 address space, 2 + owners
 // ---- logging ------------------------------------------------------------
@@ -118,6 +121,20 @@ static int ini_hex(const char* sec, const char* key, int def)
     return end == text || v < 0 || v > 0xFFFFFF ? def : (int)v;
 }
 
+// "F1" to "F24", or a virtual key code as a number. 0 when it is neither.
+static int ini_key(const char* sec, const char* key, const char* def)
+{
+    char text[32];
+    int f, v;
+    GetPrivateProfileStringA(sec, key, def, text, sizeof text, g_ini);
+    if (text[0] == 'F' || text[0] == 'f') {
+        f = atoi(text + 1);
+        return f >= 1 && f <= 24 ? VK_F1 + f - 1 : 0;
+    }
+    v = (int)strtol(text, NULL, 0);
+    return v > 0 && v < 255 ? v : 0;
+}
+
 static void load_config(void)
 {
     cfg_enabled = ini_int("general", "enabled", 1);
@@ -127,6 +144,9 @@ static void load_config(void)
     cfg_game_stack_kb = ini_int("fixes", "game_thread_stack_kb", 2048);
     cfg_voxophones = ini_int("subtitles", "voxophones", 1);
     cfg_vox_colour = ini_hex("subtitles", "voxophone_color", 0xB4C8FF);
+    cfg_quicksave = ini_int("quicksave", "enabled", 0);
+    cfg_save_key = ini_key("quicksave", "save_key", "F10");
+    cfg_load_key = ini_key("quicksave", "load_key", "F11");
     cfg_crash_dump = ini_int("diagnostics", "crash_dump", 1);
     cfg_memory_log = ini_int("diagnostics", "memory_log", 1);
 }
@@ -513,8 +533,10 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         logf_(FILE_STEM " %s loaded from %s", ENGINEFIX_VERSION, self);
         build_detect();
         logf_("config: enabled=%d thread_stacks=%d thread_stack_kb=%d game_thread_stack_kb=%d "
-              "voxophones=%d voxophone_color=%06X crash_dump=%d memory_log=%d", cfg_enabled, cfg_thread_stacks, cfg_stack_kb,
-              cfg_game_stack_kb, cfg_voxophones, cfg_vox_colour, cfg_crash_dump, cfg_memory_log);
+              "voxophones=%d voxophone_color=%06X quicksave=%d save_key=0x%02X load_key=0x%02X "
+              "crash_dump=%d memory_log=%d", cfg_enabled, cfg_thread_stacks, cfg_stack_kb,
+              cfg_game_stack_kb, cfg_voxophones, cfg_vox_colour, cfg_quicksave, cfg_save_key,
+              cfg_load_key, cfg_crash_dump, cfg_memory_log);
         if (!cfg_enabled) {
             logf_("general: enabled=0 - nothing is changed");
             return TRUE;
@@ -522,6 +544,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         if (cfg_crash_dump) g_prevFilter = SetUnhandledExceptionFilter(crash_filter);
         if (cfg_thread_stacks) thread_stacks_install(cfg_stack_kb, cfg_game_stack_kb);
         if (cfg_voxophones) voxophones_install(cfg_vox_colour);
+        if (cfg_quicksave) quicksave_install(cfg_save_key, cfg_load_key, g_dir);
         if (cfg_memory_log) memory_log_install(cfg_memory_log);
         g_running = 1;
         h = CreateThread(NULL, 0, worker, NULL, 0, NULL);

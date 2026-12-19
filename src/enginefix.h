@@ -20,6 +20,9 @@ int patch_slot(const char* what, uintptr_t slot_rva, uintptr_t expect_rva, void*
 // voxophones.c: [subtitles] voxophones. Call after the build is known.
 void voxophones_install(int rgb);
 
+// quicksave.c: [quicksave]. Keys are virtual key codes. Call after the build is known.
+void quicksave_install(int save_key, int load_key, const char* plugin_dir);
+
 // thread_stacks.c: [fixes] thread_stacks
 void thread_stacks_install(int stack_kb, int game_stack_kb);
 void thread_stacks_tick(void);                 // worker thread

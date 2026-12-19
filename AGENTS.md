@@ -18,6 +18,7 @@ that an ASI loader in `Binaries\Win32` loads.
 | Fix: smaller thread stacks | `src/thread_stacks.c` |
 | Address space log and owners of large blocks | `src/memory_log.c` |
 | Subtitles for Voxophones | `src/voxophones.c`, `src/captions.c` |
+| Quick save and quick load keys | `src/quicksave.c` |
 | Stand-in test program | `tests/standin.c` |
 | Fix write-ups / evidence / research | `docs/fixes/`, `docs/validation/`, `docs/research.md` |
 
@@ -50,7 +51,8 @@ Because of ASLR, write every address as an RVA and resolve it from `g_base`.
 - **An `.asi` plugin, not a proxy DLL.** `dinput8.dll` is taken by BioShock Infinite Mod Loader
   (Ultimate ASI Loader) and by Advanced Configurator. A proxy for players without a loader can
   come later.
-- The plugin patches memory only; the exe, game data, saves and other mods are never changed.
+- The plugin patches memory only; the exe, game data, and other mods are never changed. Saves
+  only through the game's own save function, and only with `[quicksave] enabled=1`.
 - Fixes that work on Windows or the driver (thread stacks) run on every build. Fixes that need a
   game address check the build and the original bytes first.
 
