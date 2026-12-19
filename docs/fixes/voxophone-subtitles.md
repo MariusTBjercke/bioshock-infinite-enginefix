@@ -52,6 +52,8 @@ an exception in this code turns it off for the session.
   the end of the recording's text. Drawing and the return after dialogue work; the sleeping manager
   was the fault.
 - With `IsTickable` redirected: all three slots hooked and a save loaded, 2026-12-19.
-- Not yet seen: text from the start of a recording, DLC recordings, other languages.
+- In play, 2026-12-19, corrected version: the owner sees the text; first caption 16 ms after the start
+  of a 22.6 s recording, position followed to 22.5 s.
+- Not yet seen: dialogue during a recording with the corrected version, DLC recordings, other languages.
 
 In the log: `voxophone: playing ...` with length and caption count, the first position, and the end.

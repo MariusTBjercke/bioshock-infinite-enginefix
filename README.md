@@ -11,7 +11,7 @@ saves only if you turn on quick save.
 | | What you notice | Status | Switch |
 |---|---|---|---|
 | **Running out of memory** | "Ran out of virtual memory", a crash or a hang, mostly on a level load at high resolution or with texture mods. The game reserves 5 MB for every thread, and the graphics driver starts over a hundred. The fix freed about 700 MB of the 4 GB a 32-bit game can use. | a save that crashed now loads; 16 minutes of play | `[fixes] thread_stacks` |
-| **Voxophones have no subtitles** | Dialogue has text, recordings only in the menu. The text now shows while the recording plays, when subtitles are on. | new, not yet confirmed in play | `[subtitles] voxophones` |
+| **Voxophones have no subtitles** | Dialogue has text, recordings only in the menu. The text now shows while the recording plays, when subtitles are on. | confirmed in play | `[subtitles] voxophones` |
 | **No quick save** (extra, off by default) | F10 saves where you stand, F11 held for half a second loads. Meant for quiet moments: a save in a fight or a scripted scene can come back wrong. | tested in one quiet place | `[quicksave] enabled` |
 
 Details: [docs/fixes/](docs/fixes/).
