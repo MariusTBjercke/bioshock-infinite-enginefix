@@ -54,6 +54,7 @@ static int cfg_log = 1;             // [general] log
 static int cfg_thread_stacks = 1;   // [fixes] thread_stacks
 static int cfg_stack_kb = 1024;     // [fixes] thread_stack_kb
 static int cfg_game_stack_kb = 2048;// [fixes] game_thread_stack_kb
+static int cfg_ui_images = 1;       // [fixes] ui_image_size
 static int cfg_voxophones = 1;      // [subtitles] voxophones
 static int cfg_vox_colour;          // [subtitles] voxophone_color, RRGGBB
 static int cfg_quicksave;           // [quicksave] enabled
@@ -142,6 +143,7 @@ static void load_config(void)
     cfg_thread_stacks = ini_int("fixes", "thread_stacks", 1);
     cfg_stack_kb = ini_int("fixes", "thread_stack_kb", 1024);
     cfg_game_stack_kb = ini_int("fixes", "game_thread_stack_kb", 2048);
+    cfg_ui_images = ini_int("fixes", "ui_image_size", 1);
     cfg_voxophones = ini_int("subtitles", "voxophones", 1);
     cfg_vox_colour = ini_hex("subtitles", "voxophone_color", 0xB4C8FF);
     cfg_quicksave = ini_int("quicksave", "enabled", 0);
@@ -543,6 +545,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         }
         if (cfg_crash_dump) g_prevFilter = SetUnhandledExceptionFilter(crash_filter);
         if (cfg_thread_stacks) thread_stacks_install(cfg_stack_kb, cfg_game_stack_kb);
+        if (cfg_ui_images && g_build >= 0) ui_images_install();
         if (cfg_voxophones) voxophones_install(cfg_vox_colour);
         if (cfg_quicksave) quicksave_install(cfg_save_key, cfg_load_key, g_dir);
         if (cfg_memory_log) memory_log_install(cfg_memory_log);

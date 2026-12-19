@@ -6,6 +6,7 @@ Game addresses are RVAs (the exe has ASLR).
 | Entry | What | Switch | Status |
 |---|---|---|---|
 | [thread-stacks.md](thread-stacks.md) | Every thread reserves 5 MB of the 4 GB address space | `[fixes] thread_stacks` | 704 MB freed at the main menu; crashed save loads (2026-12-19) |
+| [ui-images.md](ui-images.md) | Pictures from a texture pack are drawn too large | `[fixes] ui_image_size` | one loading screen and one objective picture confirmed in game 2026-12-19 |
 | [voxophone-subtitles.md](voxophone-subtitles.md) | Text for Voxophones while they play | `[subtitles] voxophones` | confirmed in play 2026-12-19 |
 | [quick-save.md](quick-save.md) | Save anywhere and load from a key | `[quicksave] enabled`, off by default | save, load and restart tested in a quiet place 2026-12-19 |
 | [memory-log.md](memory-log.md) | Log the address space and who owns the large blocks | `[diagnostics] memory_log` | run in game 2026-12-19 |
