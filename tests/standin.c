@@ -102,6 +102,7 @@ int main(int argc, char** argv)
 {
     unsigned a, b, c, d, i;
     void* big[8];
+    char from[MAX_PATH];
     static wchar_t longText[700];
     if (argc > 1) return check_file(argv[1]);
     for (i = 0; i < 699; i++) longText[i] = i % 7 == 6 ? L' ' : L'a';
@@ -120,6 +121,12 @@ int main(int argc, char** argv)
     check("game threads take 2 MB with it", b >= THREADS * 2 && b < THREADS * 3);
     check("an asked commit size still fits", c >= THREADS * 3 && c < THREADS * 5);
     check("a small asked reserve is honoured", d <= THREADS);
+    GetSystemDirectoryA(from, MAX_PATH);
+    strcat_s(from, MAX_PATH, "\\version.dll");
+    CopyFileA(from, "build\\test\\nvppe.dll", FALSE);
+    CopyFileA(from, "build\\test\\other.dll", FALSE);
+    check("nvppe.dll is refused", !LoadLibraryA("build\\test\\nvppe.dll"));
+    check("another file still loads", LoadLibraryA("build\\test\\other.dll") != NULL);
     for (i = 0; i < 8; i++) big[i] = VirtualAlloc(NULL, 8 << 20, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     Sleep(6500);   // the worker's first lines
     for (i = 0; i < 8; i++) VirtualFree(big[i], 0, MEM_RELEASE);

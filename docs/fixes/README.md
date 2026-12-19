@@ -6,6 +6,8 @@ Game addresses are RVAs (the exe has ASLR).
 | Entry | What | Switch | Status |
 |---|---|---|---|
 | [thread-stacks.md](thread-stacks.md) | Every thread reserves 5 MB of the 4 GB address space | `[fixes] thread_stacks` | 704 MB freed at the main menu; crashed save loads (2026-12-19) |
+| [texture-queue.md](texture-queue.md) | A load allocates memory for every texture at once | `[fixes] texture_load_mb` | five loads of the save that crashed, 1745 MB free at the lowest (2026-12-20) |
+| [driver-leak.md](driver-leak.md) | NVIDIA's 32-bit driver leaks memory every frame | `[fixes] driver_leak` | no leak in a test program and a short session (2026-12-20) |
 | [ui-images.md](ui-images.md) | Pictures from a texture pack are drawn too large | `[fixes] ui_image_size` | one loading screen and one objective picture confirmed in game 2026-12-19 |
 | [voxophone-subtitles.md](voxophone-subtitles.md) | Text for Voxophones while they play | `[subtitles] voxophones` | confirmed in play 2026-12-19 |
 | [quick-save.md](quick-save.md) | Save anywhere and load from a key | `[quicksave] enabled`, off by default | save, load and restart tested in a quiet place 2026-12-19 |

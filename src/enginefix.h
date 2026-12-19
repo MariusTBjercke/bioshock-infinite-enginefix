@@ -23,6 +23,14 @@ void voxophones_install(int rgb);
 // ui_images.c: [fixes] ui_image_size. Call after the build is known.
 void ui_images_install(void);
 
+// driver_leak.c: [fixes] driver_leak
+void driver_leak_install(void);
+void driver_leak_tick(void);                   // worker thread
+
+// texture_queue.c: [fixes] texture_load_mb. Call after the build is known.
+void texture_queue_install(int limit_mb);
+void texture_queue_tick(void);                 // worker thread
+
 // quicksave.c: [quicksave]. Keys are virtual key codes. Call after the build is known.
 void quicksave_install(int save_key, int load_key, const char* plugin_dir);
 

@@ -13,6 +13,8 @@ reserved block of 1 MB or more, the nearest caller outside ntdll, kernel32, kern
 runtime is remembered, and the log sums the blocks that still exist per caller.
 
 - It is a stack scan, not an unwind. Read a caller as a strong hint, not as proof.
+- Logs up to 2026-12-20 name `BioShockInfinite.exe+0x600000`. That was the size of the block (0xFD0000), not a
+  caller: they are segments of the process heap.
 - "thread stacks" are blocks with a guard page. Stacks under 1 MB are not counted.
 - "unknown" blocks were reserved before the plugin loaded or by another route, such as graphics
   memory mapped by the kernel.

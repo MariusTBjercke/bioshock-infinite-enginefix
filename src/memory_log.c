@@ -85,7 +85,7 @@ static LONG NTAPI hk_allocate(HANDLE process, void** base, ULONG_PTR zero_bits, 
         DWORD owner = 0;
         int i;
         for (i = 0; i < 384 && sp + i < top; i++)
-            if (is_return_address(sp[i])) { owner = sp[i]; break; }
+            if (sp[i] != *size && is_return_address(sp[i])) { owner = sp[i]; break; }
         g_owner[(uintptr_t)*base >> 16] = owner;
     }
     return status;

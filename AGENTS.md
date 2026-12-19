@@ -17,6 +17,8 @@ that an ASI loader in `Binaries\Win32` loads.
 | Core: log, ini, build check, crash capture, system call hook | `src/enginefix.c` |
 | Fix: smaller thread stacks | `src/thread_stacks.c` |
 | Address space log and owners of large blocks | `src/memory_log.c` |
+| Fix: texture data read at once | `src/texture_queue.c` |
+| Fix: leak in NVIDIA's nvppe.dll | `src/driver_leak.c` |
 | Size of replaced menu pictures | `src/ui_images.c` |
 | Subtitles for Voxophones | `src/voxophones.c`, `src/captions.c` |
 | Quick save and quick load keys | `src/quicksave.c` |

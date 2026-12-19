@@ -9,10 +9,10 @@ Steam build 26635214, Changelist 29795. Addresses are RVAs unless noted.
 | What | MB | Note |
 |---|---|---|
 | Thread stacks, 194 threads | about 960 | fixed, see `fixes/thread-stacks.md` |
-| 129 private blocks of exactly 8 MB | 1032 | every sampled page was zero in the dump; owner unknown |
-| 166 of 2 MB, 42 of 4 MB, 190 of 512 KB, 5 of 16 MB | 675 | also mostly zero pages; owner unknown |
+| 129 private blocks of exactly 8 MB | 1032 | texture read buffers, see `fixes/texture-queue.md` |
+| 166 of 2 MB, 42 of 4 MB, 190 of 512 KB, 5 of 16 MB | 675 | the same |
 
-Whether the zero pages are unused memory or graphics memory the dump could not read is open.
+The buffers are empty because the disk had not delivered the data yet (found in the dump of 2026-12-20).
 
 ## Who owns memory at the main menu (memory_log=2)
 
@@ -22,8 +22,6 @@ Whether the zero pages are unused memory or graphics memory the dump could not r
 
 ## Open questions
 
-1. Who reserves the 8 MB blocks? Run with `memory_log=2` and load a level.
-2. Can the mod loader's 310 MB be released or mapped from disk? Report to its author rather than
+1. Can the mod loader's 310 MB be released or mapped from disk? Report to its author rather than
    patching another mod.
-3. Do the HD textures raise the peak, and by how much? Compare the same save with and without them.
-4. Are the texture pool settings (`PoolSize=400` in `XEngine.ini`) honoured in this build?
+2. Are the texture pool settings (`PoolSize=400` in `XEngine.ini`) honoured in this build?
