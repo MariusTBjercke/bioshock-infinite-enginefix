@@ -46,4 +46,6 @@ If a crash log shows that, raise the two sizes or set `thread_stacks=0`.
   threads), and stacks filled to 900 KB and, with 3 MB asked, 2900 KB worked.
 - Main menu, same setup, 2026-12-19: 1919 MB free became 2623 MB
   (`docs/validation/memory-2026-12-19.md`).
-- Not yet seen: level loads and longer play.
+- The save that crashed loaded, then 16 minutes of play: lowest 1899 MB free, about 2400 to 2550 MB
+  in play, no crash (2026-12-19).
+- Not yet seen: later levels and sessions of several hours.

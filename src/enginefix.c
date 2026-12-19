@@ -15,6 +15,7 @@
 #include <intrin.h>
 #include <share.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
 #include "version.h"
@@ -53,6 +54,8 @@ static int cfg_log = 1;             // [general] log
 static int cfg_thread_stacks = 1;   // [fixes] thread_stacks
 static int cfg_stack_kb = 1024;     // [fixes] thread_stack_kb
 static int cfg_game_stack_kb = 2048;// [fixes] game_thread_stack_kb
+static int cfg_voxophones = 1;      // [subtitles] voxophones
+static int cfg_vox_colour;          // [subtitles] voxophone_color, RRGGBB
 static int cfg_crash_dump = 1;      // [diagnostics] crash_dump: 0 off, 1 small dump, 2 full dump
 static int cfg_memory_log = 1;      // [diagnostics] memory_log: 0 off, 1 address space, 2 + owners
 // ---- logging ------------------------------------------------------------
@@ -105,6 +108,16 @@ static int ini_int(const char* sec, const char* key, int def)
     return (int)GetPrivateProfileIntA(sec, key, def, g_ini);
 }
 
+static int ini_hex(const char* sec, const char* key, int def)
+{
+    char text[32];
+    char* end;
+    long v;
+    GetPrivateProfileStringA(sec, key, "", text, sizeof text, g_ini);
+    v = strtol(text, &end, 16);
+    return end == text || v < 0 || v > 0xFFFFFF ? def : (int)v;
+}
+
 static void load_config(void)
 {
     cfg_enabled = ini_int("general", "enabled", 1);
@@ -112,6 +125,8 @@ static void load_config(void)
     cfg_thread_stacks = ini_int("fixes", "thread_stacks", 1);
     cfg_stack_kb = ini_int("fixes", "thread_stack_kb", 1024);
     cfg_game_stack_kb = ini_int("fixes", "game_thread_stack_kb", 2048);
+    cfg_voxophones = ini_int("subtitles", "voxophones", 1);
+    cfg_vox_colour = ini_hex("subtitles", "voxophone_color", 0xB4C8FF);
     cfg_crash_dump = ini_int("diagnostics", "crash_dump", 1);
     cfg_memory_log = ini_int("diagnostics", "memory_log", 1);
 }
@@ -439,6 +454,26 @@ void* hook_syscall(const char* name, void* hook)
     return tramp;
 }
 
+// ---- code patches -------------------------------------------------------
+
+int patch_slot(const char* what, uintptr_t slot_rva, uintptr_t expect_rva, void* hook)
+{
+    void** slot = (void**)(g_base + slot_rva);
+    DWORD old;
+    if (*slot != (void*)(g_base + expect_rva)) {
+        logf_("%s: vtable slot at RVA 0x%X holds 0x%p - skipped", what, (unsigned)slot_rva, *slot);
+        return 0;
+    }
+    if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) {
+        logf_("%s: VirtualProtect failed (%lu) - skipped", what, GetLastError());
+        return 0;
+    }
+    *slot = hook;
+    VirtualProtect(slot, sizeof *slot, old, &old);
+    logf_("%s: hooked at RVA 0x%X", what, (unsigned)slot_rva);
+    return 1;
+}
+
 // ---- worker -------------------------------------------------------------
 
 static DWORD WINAPI worker(LPVOID param)
@@ -478,14 +513,15 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         logf_(FILE_STEM " %s loaded from %s", ENGINEFIX_VERSION, self);
         build_detect();
         logf_("config: enabled=%d thread_stacks=%d thread_stack_kb=%d game_thread_stack_kb=%d "
-              "crash_dump=%d memory_log=%d", cfg_enabled, cfg_thread_stacks, cfg_stack_kb,
-              cfg_game_stack_kb, cfg_crash_dump, cfg_memory_log);
+              "voxophones=%d voxophone_color=%06X crash_dump=%d memory_log=%d", cfg_enabled, cfg_thread_stacks, cfg_stack_kb,
+              cfg_game_stack_kb, cfg_voxophones, cfg_vox_colour, cfg_crash_dump, cfg_memory_log);
         if (!cfg_enabled) {
             logf_("general: enabled=0 - nothing is changed");
             return TRUE;
         }
         if (cfg_crash_dump) g_prevFilter = SetUnhandledExceptionFilter(crash_filter);
         if (cfg_thread_stacks) thread_stacks_install(cfg_stack_kb, cfg_game_stack_kb);
+        if (cfg_voxophones) voxophones_install(cfg_vox_colour);
         if (cfg_memory_log) memory_log_install(cfg_memory_log);
         g_running = 1;
         h = CreateThread(NULL, 0, worker, NULL, 0, NULL);

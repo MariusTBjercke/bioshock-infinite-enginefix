@@ -14,6 +14,12 @@ void where_is(DWORD addr, char* out, size_t cap);   // takes the loader lock: wo
 // (and logs) when the stub is not the plain one.
 void* hook_syscall(const char* name, void* hook);
 
+// Points a vtable slot at hook when it still holds the function at RVA expect.
+int patch_slot(const char* what, uintptr_t slot_rva, uintptr_t expect_rva, void* hook);
+
+// voxophones.c: [subtitles] voxophones. Call after the build is known.
+void voxophones_install(int rgb);
+
 // thread_stacks.c: [fixes] thread_stacks
 void thread_stacks_install(int stack_kb, int game_stack_kb);
 void thread_stacks_tick(void);                 // worker thread

@@ -17,6 +17,7 @@ that an ASI loader in `Binaries\Win32` loads.
 | Core: log, ini, build check, crash capture, system call hook | `src/enginefix.c` |
 | Fix: smaller thread stacks | `src/thread_stacks.c` |
 | Address space log and owners of large blocks | `src/memory_log.c` |
+| Subtitles for Voxophones | `src/voxophones.c`, `src/captions.c` |
 | Stand-in test program | `tests/standin.c` |
 | Fix write-ups / evidence / research | `docs/fixes/`, `docs/validation/`, `docs/research.md` |
 

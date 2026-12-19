@@ -5,6 +5,7 @@ Game addresses are RVAs (the exe has ASLR).
 
 | Entry | What | Switch | Status |
 |---|---|---|---|
-| [thread-stacks.md](thread-stacks.md) | Every thread reserves 5 MB of the 4 GB address space | `[fixes] thread_stacks` | 704 MB freed at the main menu (2026-12-19) |
+| [thread-stacks.md](thread-stacks.md) | Every thread reserves 5 MB of the 4 GB address space | `[fixes] thread_stacks` | 704 MB freed at the main menu; crashed save loads (2026-12-19) |
+| [voxophone-subtitles.md](voxophone-subtitles.md) | Text for Voxophones while they play | `[subtitles] voxophones` | hooks in place 2026-12-19, text not yet seen in game |
 | [memory-log.md](memory-log.md) | Log the address space and who owns the large blocks | `[diagnostics] memory_log` | run in game 2026-12-19 |
 | [crash-capture.md](crash-capture.md) | Log lines and minidump on an unhandled exception | `[diagnostics] crash_dump` | filter armed in game, no crash seen yet |
