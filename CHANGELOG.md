@@ -8,6 +8,7 @@ Development build, not for players.
 - The game reads at most 256 MB of textures at once during a load (`[fixes] texture_load_mb`).
 - NVIDIA's `nvppe.dll`, which leaks memory every frame, is kept out (`[fixes] driver_leak`).
 - Loading and objective pictures from a texture pack keep their size (`[fixes] ui_image_size`).
+- Less flicker on distant buildings, off by default (`[fixes] distant_flicker`).
 - Subtitles for Voxophones while they play (`[subtitles] voxophones`).
 - Quick save and quick load keys, off by default (`[quicksave]`).
 - Address space log, with the owners of large blocks at level 2 (`[diagnostics] memory_log`).

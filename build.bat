@@ -14,7 +14,7 @@ cd /d "%~dp0"
 if not exist build mkdir build
 
 rc /nologo /fo build\version.res src\version.rc || exit /b 1
-cl /nologo /O2 /W4 /WX /MT /LD src\enginefix.c src\thread_stacks.c src\memory_log.c src\captions.c src\voxophones.c src\quicksave.c src\ui_images.c src\driver_leak.c src\texture_queue.c build\version.res /Fobuild\ /link user32.lib advapi32.lib /OUT:build\bioshock_infinite_enginefix.asi /IMPLIB:build\enginefix.lib || exit /b 1
+cl /nologo /O2 /W4 /WX /MT /LD src\enginefix.c src\thread_stacks.c src\memory_log.c src\captions.c src\voxophones.c src\quicksave.c src\ui_images.c src\near_plane.c src\driver_leak.c src\texture_queue.c build\version.res /Fobuild\ /link user32.lib advapi32.lib /OUT:build\bioshock_infinite_enginefix.asi /IMPLIB:build\enginefix.lib || exit /b 1
 echo Built build\bioshock_infinite_enginefix.asi
 if /i not "%~1"=="test" exit /b 0
 

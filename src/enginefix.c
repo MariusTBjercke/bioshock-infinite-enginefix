@@ -512,6 +512,7 @@ static DWORD WINAPI worker(LPVOID param)
         thread_stacks_tick();
         driver_leak_tick();
         texture_queue_tick();
+        near_plane_tick();
         memory_log_tick();
         Sleep(250);
     }
@@ -554,6 +555,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         if (cfg_driver_leak) driver_leak_install();
         if (cfg_texture_mb > 0 && g_build >= 0) texture_queue_install(cfg_texture_mb);
         if (cfg_ui_images && g_build >= 0) ui_images_install();
+        if (g_build >= 0) near_plane_install(g_ini);
         if (cfg_voxophones) voxophones_install(cfg_vox_colour);
         if (cfg_quicksave) quicksave_install(cfg_save_key, cfg_load_key, g_dir);
         if (cfg_memory_log) memory_log_install(cfg_memory_log);

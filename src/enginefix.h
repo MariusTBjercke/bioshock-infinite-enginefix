@@ -23,6 +23,10 @@ void voxophones_install(int rgb);
 // ui_images.c: [fixes] ui_image_size. Call after the build is known.
 void ui_images_install(void);
 
+// near_plane.c: [fixes] distant_flicker. Call after the build is known. Keeps the ini path.
+void near_plane_install(const char* ini);
+void near_plane_tick(void);                    // worker thread
+
 // driver_leak.c: [fixes] driver_leak
 void driver_leak_install(void);
 void driver_leak_tick(void);                   // worker thread

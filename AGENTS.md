@@ -20,6 +20,7 @@ that an ASI loader in `Binaries\Win32` loads.
 | Fix: texture data read at once | `src/texture_queue.c` |
 | Fix: leak in NVIDIA's nvppe.dll | `src/driver_leak.c` |
 | Size of replaced menu pictures | `src/ui_images.c` |
+| Less flicker far away | `src/near_plane.c` |
 | Subtitles for Voxophones | `src/voxophones.c`, `src/captions.c` |
 | Quick save and quick load keys | `src/quicksave.c` |
 | Stand-in test program | `tests/standin.c` |

@@ -15,6 +15,7 @@ saves only if you turn on quick save.
 | **Less free memory the longer you play** | NVIDIA's driver can lose a little memory for every frame, over 100 MB an hour. The part that does it is kept out of the game. | tested with driver 621.40, short session | `[fixes] driver_leak` |
 | **HD loading screens are drawn too large** | With a texture pack, the loading picture covers its frame and the hint. It now keeps its size. The mod loader must keep the original size too, see the fix page. | confirmed in game | `[fixes] ui_image_size` |
 | **Voxophones have no subtitles** | Dialogue has text, recordings only in the menu. The text now shows while the recording plays, when subtitles are on. | confirmed in play | `[subtitles] voxophones` |
+| **Windows on distant buildings flicker** (off by default) | Two surfaces close together get the same depth far away. The camera can start to draw further out, which keeps them apart. | stops on the one building tested | `[fixes] distant_flicker` |
 | **No quick save** (extra, off by default) | F10 saves where you stand, F11 held for half a second loads. Meant for quiet moments: a save in a fight or a scripted scene can come back wrong. | tested in one quiet place | `[quicksave] enabled` |
 
 Details: [docs/fixes/](docs/fixes/).
