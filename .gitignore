@@ -36,3 +36,6 @@ docs/plans/
 
 # Python bytecode
 __pycache__/
+
+# NVIDIA DLSS SDK files, fetched by dlaa/fetch-sdk.ps1 (NVIDIA licence, never committed)
+dlaa/external/
