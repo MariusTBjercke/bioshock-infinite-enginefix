@@ -25,12 +25,16 @@ void roundtrip_compare(void);         // compares the picture before and after, 
 // For the menu, all from the drawing thread.
 typedef struct {
     int on, ready, came_back;          // came_back: this frame did
+    UINT width, height;                // of the scene when it is drawn small, 0 otherwise
     const char* no_small;              // why the scene is not drawn small, NULL when nothing is wrong
     const char* why;                   // it was given up, NULL when somebody switched it off
     float exposure;
     double wait_ms, helper_ms;         // of this frame
 } roundtrip_state_now;
 roundtrip_state_now roundtrip_look(void);
+#define MODES 4
+const char* roundtrip_mode_name(int mode);   // of g_cfg.mode; 0 is DLAA, the others draw the scene small
+void roundtrip_set_mode(int mode);
 void roundtrip_set_exposure(float to);
 void roundtrip_restart(void);          // for settings the helper reads only at its start
 void roundtrip_note(const char* why); // logs a reason why a frame was left alone, each one once

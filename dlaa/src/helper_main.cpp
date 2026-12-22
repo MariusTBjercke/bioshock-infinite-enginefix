@@ -320,9 +320,9 @@ class Session {
     ID3D12Resource* motion = st.textures[DSF_DLSS5_SLOT_MOTION].Get();
     ID3D12Resource* mask = st.textures[DSF_DLSS5_SLOT_MASK].Get();   // none for DLAA
     const bool bypass = (in.flags & DSF_DLSS5_FRAME_BYPASS) != 0;
-    if (bypass && (color->GetDesc().Format != output->GetDesc().Format || st.width != st.outWidth || st.height != st.outHeight)) {
+    if (bypass && (color->GetDesc().Format != output->GetDesc().Format || st.width > st.outWidth || st.height > st.outHeight)) {
       out->status = DSF_DLSS5_ERR_RESOURCES;
-      Log("frame %llu: BYPASS needs Color and Output in the same format", static_cast<unsigned long long>(in.frame));
+      Log("frame %llu: BYPASS needs Color and Output in the same format, and Output not smaller", static_cast<unsigned long long>(in.frame));
       // Nothing was queued, but a game that already queued Wait(fence_out, n) must not stall.
       SignalOut(st, in.frame);
       st.lastFrame = in.frame;
@@ -345,7 +345,16 @@ class Session {
     if (bypass) {
       Gpu::Transition(list, color, kCommon, D3D12_RESOURCE_STATE_COPY_SOURCE);
       Gpu::Transition(list, output, kCommon, D3D12_RESOURCE_STATE_COPY_DEST);
-      list->CopyResource(output, color);
+      if (st.width == st.outWidth && st.height == st.outHeight) {
+        list->CopyResource(output, color);
+      } else {   // a smaller picture goes to the upper left corner
+        D3D12_TEXTURE_COPY_LOCATION to = {}, from = {};
+        to.pResource = output;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        from.pResource = color;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+      }
       Gpu::Transition(list, color, D3D12_RESOURCE_STATE_COPY_SOURCE, kCommon);
       Gpu::Transition(list, output, D3D12_RESOURCE_STATE_COPY_DEST, kCommon);
     } else {

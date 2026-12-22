@@ -152,10 +152,18 @@ ScreenPercentage at 100.
    and flicker in motion, and try 0.25 if there is any.
    Numbers: [docs/validation/dlaa-game-2026-12-22.md](../docs/validation/dlaa-game-2026-12-22.md).
 
+**Quality, Balanced, Performance.** `[dlaa] mode=`, or the line "Mode" in the menu. The game draws its scene with 2/3, 0.58
+or 1/2 of the width and height in the corner of its own full-size textures, and DLSS makes the full picture of it
+before bloom and depth of field. The HUD keeps its full size, and `ScreenPercentage` stays at 100. How, and what has to
+be put right around it: [docs/dlaa-upscaling.md](../docs/dlaa-upscaling.md). The default is DLAA, and then none of this
+runs. Shadows, bloom and depth of field cost the same as before. When DLSS has no result, the small picture is
+stretched; when the game does something unexpected, DLAA takes over, and the menu and the log say why
+(`small scene: off, ...`).
+
 **On the screen** (`game/panel.c`, `game/screen_text.c`, `[screen]` in the ini). A key that switches something shows the
 new state for three seconds. `+` on the number pad opens a small menu with the frame rate and the wait: 8 and 2 choose
-a line, 4 and 6 change it (Num Lock on). The game sees these keys too. Lamps and model are saved in the ini; another
-model starts a new session of the helper, which takes some seconds. The text is drawn into the back buffer just before
+a line, 4 and 6 change it (Num Lock on). The game sees these keys too. Mode, lamps and model are saved in the ini; another
+mode or model starts a new session of the helper, which takes some seconds. The text is drawn into the back buffer just before
 the game's end-of-frame function, so no graphics overlay is involved, and nothing is drawn when there is no text.
 
 **Not solved:** rigid things that move (doors, lifts, gondolas, props in a hand), leaves and water have only the
@@ -208,7 +216,17 @@ memory, off and on, state and references.
 
 `dlaa-small` draws the way the game does with a smaller rectangle: poison outside the corner, two views on their
 way when something changes. It checks colour, depth, light shafts, the view, the HUD's part and the context after
-every frame, and each reason to stop.
+every frame, and each reason to stop. `dlaa-quality` does the same with the helper: jitter, sampler bias, a helper that is late
+or dies, the key. `dlaa-quality-motion` checks every motion vector at the small size, `dlaa-modes` changes the mode 20 times
+from the menu and counts references, handles and memory. The helper only copies there, so that DLSS writes the full
+picture into the game's texture is only shown by the run on the card:
+
+```powershell
+dlaa\build\game-test\BioShockInfinite.exe real quality hardware
+```
+
+It compares DLAA, Quality, Balanced, Performance and Quality's small picture without DLSS with the reference, with all six
+cameras (36 runs, a few minutes). `real 1 13` (only stretched) also runs in software; it gives 1.050 on the still camera.
 
 `-Dlaa` (five minutes, RTX card, needs `dlaa\external\ngx\nvngx_dlss.dll`) runs DLSS itself on a small ray-traced street
 and compares the 64th picture with 64 samples a pixel. Faults are made on purpose, so that the numbers show what

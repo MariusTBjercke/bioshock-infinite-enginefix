@@ -138,7 +138,7 @@ static void draw_actors(scene* s)
     streams[0] = act.place; streams[1] = act.skin;
     ID3D11DeviceContext_IASetVertexBuffers(c, 0, 2, streams, strides, offsets);
     ID3D11DeviceContext_IASetIndexBuffer(c, act.index, DXGI_FORMAT_R16_UINT, 0);
-    viewport(c, s->w, s->h, 1);
+    viewport(c, cam.now->w, cam.now->h, 1);
     ID3D11DeviceContext_RSSetState(c, act.both_sides);
 
     // A shadow map comes first: the same draws with another matrix.
@@ -206,7 +206,8 @@ static void find_truth(void)
         then = times(turn_of(&cam.before->e), projection_of(&cam.before->e));
         for (k = 0; k < 3; k++) shift[k] = cam.now->e.at[k] - cam.before->e.at[k];
     }
-    for (i = 0; i < (int)(act.w * act.h); i++) { act.pixel[i].z = cam.depth[i]; act.pixel[i].own = -1; act.pixel[i].edge = 0; }
+    act.w = cam.now->w; act.h = cam.now->h;
+    for (i = 0; i < (int)(act.w * act.h); i++) { act.pixel[i].z = cam.depth[i / act.w * g_scene->w + i % act.w]; act.pixel[i].own = -1; act.pixel[i].edge = 0; }
     for (i = 0; i < ACTORS; i++) if (o->a[i].on) for (t = 0; t < MESH_TRIANGLES; t++) {
         double clip[3][4], old[3][4], sx[3], sy[3], area, slope = 0, x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
         for (k = 0; k < 3; k++) {

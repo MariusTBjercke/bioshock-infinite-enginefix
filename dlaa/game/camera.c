@@ -19,6 +19,7 @@
 #include "camera.h"
 #include "game_build.h"
 #include "roundtrip.h"
+#include "texture_bias.h"
 #include <float.h>
 #include <math.h>
 #include <string.h>
@@ -207,20 +208,31 @@ static char* __fastcall make_renderer(void* memory, void* edx, void* family, voi
 
 // ---- drawing thread -----------------------------------------------------
 
+// While the small picture is drawn, textures get the sharpness of the large one.
+static void small_begins(void)
+{
+    g_small = 1;
+    if (!g_cfg.small_scene) texture_bias_set((float)(log((double)g_now.corner[0] / g_now.full.rect[0]) / log(2.0)) + g_cfg.texture_bias);
+}
+
 static void matrix_bound(const char* view, const float* vp)
 {
+    const made_view* same = NULL;
     int i;
     if (g_have && view == g_now.view && !memcmp(vp, g_now.bound, sizeof g_now.bound)) return;
     AcquireSRWLockShared(&g_lock);
     for (i = 1; i <= KEPT; i++) {   // newest first
         const made_view* m = &g_made[(g_next - (UINT)i) % KEPT];
+        if (m->view == view && !same) same = m;
         if (m->view != view || memcmp(vp, m->bound, sizeof m->bound)) continue;
         g_now = *m;
         g_have++;                   // more than one is not a frame we understand
         g_cut = *(const int*)(view + VIEW_FLAGS) & 2;
-        g_small = g_now.corner[0] != 0;
+        if (g_now.corner[0]) small_begins();
         break;
     }
+    // Another matrix, but the view was made small: this frame has no known camera and still has to be made whole.
+    if (i > KEPT && !g_have && same && same->corner[0]) { g_now = *same; small_begins(); }
     ReleaseSRWLockShared(&g_lock);
 }
 
@@ -252,12 +264,12 @@ int camera_restore(void)
     view_size now, want;
     if (!g_small) return 1;
     g_small = 0;
+    texture_bias_set(0);
     // The game deletes a renderer when its frame is drawn. During that frame it is still there.
     __try {
         want = smaller(&g_now.full, g_now.corner[0], g_now.corner[1]);
         take_size(g_now.renderer, v, &now);
-        if (*(char**)(g_now.renderer + RENDERER_VIEWS) != v || memcmp(&now, &want, sizeof now) ||
-            memcmp(v + VIEW_VP, g_now.bound, sizeof g_now.bound)) return 0;
+        if (*(char**)(g_now.renderer + RENDERER_VIEWS) != v || memcmp(&now, &want, sizeof now)) return 0;
         put_size(g_now.renderer, v, &g_now.full);
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -281,6 +293,7 @@ int camera_current(camera* out, int* cut)
 void camera_frame_end(UINT width, UINT height)
 {
     g_have = g_small = 0;
+    texture_bias_set(0);
     g_width = (LONG)width;
     g_height = (LONG)height;
 }

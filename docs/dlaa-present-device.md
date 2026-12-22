@@ -97,6 +97,12 @@ At the same place the renderer's copy of the view can get a smaller rectangle: `
 `+0x4F0` in the view, `+0xB0` and `+0xB4` in the renderer. The insert point puts them back
 ([dlaa-upscaling.md](dlaa-upscaling.md)).
 
+One more slot is hooked at the first frame that is planned small with DLSS, never with DLAA alone:
+
+| Where | RVA | What | Bytes |
+|---|---|---|---|
+| Slot `+0x168` (`0xF6B944`) | `0x651CA0` | Set texture and sampler for the pixel shader (shader, texture slot, sampler slot, sampler, texture, bias, largest and smallest level), `ret 20h` | `51 53 8B 5C 24 1C 8D 54` |
+
 ## Constants: where the bones are read
 
 `[dlaa] characters=1` reads the renderer's own copy of the constants after a draw. Nothing is hooked for it. The code

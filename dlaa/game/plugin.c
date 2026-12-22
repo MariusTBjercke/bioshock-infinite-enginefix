@@ -8,6 +8,7 @@
 
 #include "plugin.h"
 #include "d3d_hooks.h"
+#include "roundtrip.h"
 #include "trace.h"
 #include <share.h>
 #include <stdarg.h>
@@ -81,10 +82,13 @@ static float ini_float(const char* sec, const char* key, const char* def, float 
 
 static void read_dlaa(void)
 {
-    char preset[8];
+    char preset[8], mode[16];
     int bypass = ini_int("roundtrip", "bypass", 1, 0, 1), copy = ini_int("dlaa", "debug_copy", 0, 0, 1), looks;
     GetPrivateProfileStringA("dlaa", "preset", "K", preset, sizeof preset, g_ini);
     g_cfg.preset = preset[0] == 'L' || preset[0] == 'l' ? 12 : preset[0] == 'M' || preset[0] == 'm' ? 13 : 11;
+    GetPrivateProfileStringA("dlaa", "mode", "DLAA", mode, sizeof mode, g_ini);
+    for (g_cfg.mode = MODES - 1; g_cfg.mode > 0 && _stricmp(mode, roundtrip_mode_name(g_cfg.mode)); g_cfg.mode--) { }
+    g_cfg.texture_bias = ini_float("dlaa", "texture_bias", "0", 3);
     g_cfg.exposure = ini_float("dlaa", "exposure", "0.1", 10);
     if (g_cfg.exposure < 0.01f) g_cfg.exposure = 0.01f;   // less, and dark places lose their steps
     g_cfg.exposure_key = ini_key("dlaa", "exposure_key", "0x6D");

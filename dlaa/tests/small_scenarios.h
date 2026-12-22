@@ -11,7 +11,8 @@ static struct {
     int w, h;                    // the corner of this frame
     int restored;                // at the draw of the insert point the view had its whole rectangle
     int whole, broken;           // frames
-    int no_insert_point, other_function, no_depth;
+    float bias_scene, bias_after;   // of the sampler that reaches the game's function
+    int no_insert_point, other_function, no_depth, other_matrix;
     double off;                  // worst difference in the colour, away from the edges
 } sm;
 
@@ -25,6 +26,15 @@ static int view_is(const shot* p, int w, int h)
            fabs(s[2] - y) < 1e-6 && fabs(s[3] - x) < 1e-6;
 }
 static int view_is_whole(const shot* p) { return view_is(p, (int)p->e.w, (int)p->e.h) && !memcmp(p->view + 0x4F0, p->source + 0x4F0, 16); }
+
+static float set_texture(void)
+{
+    static UINT state[15];       // 8 bytes, then the description of the sampler
+    state[2] = 0x55; state[14] = 0x77;
+    *(float*)&state[6] = 0.25f;
+    GAME(set_texture_t, 0x168)(&g_renderer, NULL, (void*)1, 2, 3, (const char*)&state[2], (void*)5, 0, -1, -1);
+    return g_texture.bias;
+}
 
 // The picture: red grows to the right, green down. The depth says which pixel it is.
 static void small_draw(scene* s)
@@ -56,7 +66,9 @@ static void small_draw(scene* s)
         ID3D11DeviceContext_UpdateSubresource(s->ctx, (ID3D11Resource*)sm.shafts, 0, NULL, q, (UINT)qw * 8, 0);
         free(q);
     }
+    if (sm.other_matrix) *(float*)(cam.now->view + 0x1B0) += 1;
     bind_view(cam.now->view);
+    sm.bias_scene = set_texture();
     ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &s->hdr, s->dsv);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&rt.other + 8);
     GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -103,8 +115,8 @@ static int color_whole(scene* s)
     }
     ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
     sm.off = max(sm.off, off);
-    // Half a pixel of the corner is 0.0012.
-    return off < 0.0002 && edge < 0.005;
+    // At the edge at most a pixel of the corner is missing. A full-size picture keeps its jitter here.
+    return off < (sm.w == W ? 0.0002 + 0.5 / H : 0.0002) && edge < 1.0 / sm.h;
 }
 
 static int shafts_whole(scene* s)
@@ -132,6 +144,7 @@ static __declspec(noinline) void small_part(scene* s)
     if (sm.no_depth) rt.view[1] = rt.view[0];
     rt_part(s);
     rt.view[1] = depth;
+    sm.bias_after = set_texture();
     ID3D11DeviceContext_PSSetShaderResources(s->ctx, 4, 1, &sm.shafts_view);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&sm.tone + 8);
     look(s->ctx, &g_before);
@@ -156,7 +169,7 @@ static UINT small_frame(scene* s, shot* p)
     n = cam_last(&cam.message);
     cam.sent = n != cam.back;
     cam.back = n;
-    good = sm.restored && view_is_whole(p) && color_whole(s) && depth_whole(s) && shafts_whole(s);
+    good = sm.restored && view_is_whole(p) && sm.bias_after == 0.25f && color_whole(s) && depth_whole(s) && shafts_whole(s);
     if (good) sm.whole++; else sm.broken++;
     return hud;
 }
@@ -322,5 +335,210 @@ static int small_plain(void)
         check("the scene's textures larger than the screen: nothing is made small, and the log says so", !memcmp(p.renderer->views, p.source, 0x6D0) && log_has("small scene: off, the view or the size"));
     }
     small_close(&s);
+    return g_failed;
+}
+
+// ---- with the helper, which only copies: the corner of its picture is stretched ----
+
+// Frames as in the game until the views are small. Every one of them has to be whole.
+static int small_wait(scene* s, eye e, int w, int h, UINT hud)
+{
+    double end = now() + 15;
+    shot *a = next_shot(e), *b;
+    while (now() < end && !is_small(a, w, h)) {
+        b = next_shot(e);
+        if (small_frame(s, a) != hud && hud) sm.broken++;
+        a = b;
+        Sleep(5);
+    }
+    if (small_frame(s, a) != hud && hud) sm.broken++;
+    return cam.now->w == (UINT)w;
+}
+
+static int near_to(double a, double b) { return fabs(a - b) < 1e-4; }
+
+static int small_quality(void)
+{
+    enum { W = 640, H = 360, SMALL_W = 428, SMALL_H = 240 };
+    scene s;
+    eye e = look_from(500, 100, 0, 0.4, 0.1, 82, W, H);
+    shot *a, *b;
+    double seen[18][2];
+    HANDLE helper;
+    UINT hud;
+    int i, k, different = 0, bad = 0;
+    game_build();
+    small_ini(0, "debug_copy=1\nmode=Quality");
+    load_plugin();
+    small_open(&s, W, H);
+    a = next_shot(e);
+    hud = small_frame(&s, a);
+    check("no textures are made sharper before the scene is small", *game_slot_at(0x168) == game_at(0x651CA0));
+    check("the helper gets ready, then the views are small", small_wait(&s, e, SMALL_W, SMALL_H, hud) && log_has("small scene: Quality, 428x240 for 640x360"));
+    check("every frame until then was whole", all_whole());
+    helper = open_helper();
+
+    for (i = 0; i < 40; i++) {
+        a = next_shot(e);
+        bad += small_frame(&s, a) != hud || !cam.sent || !jitter_fits(a) || a->w != SMALL_W || (i > 1 && !has_jitter(a));
+        if (i >= 2 && i < 20) { seen[i - 2][0] = a->jitter[0]; seen[i - 2][1] = a->jitter[1]; }
+        if (i == 20) check("after 18 pictures the jitter starts again", near_to(seen[0][0], a->jitter[0]) && near_to(seen[0][1], a->jitter[1]));
+    }
+    for (i = 0; i < 18; i++) {
+        for (k = 0; k < i && !(near_to(seen[i][0], seen[k][0]) && near_to(seen[i][1], seen[k][1])); k++) { }
+        different += k == i;
+        bad += fabs(seen[i][0]) > 0.5 || fabs(seen[i][1]) > 0.5;
+    }
+    printf("        colour wrong by at most %.5f away from the edges, %d different jitters\n", sm.off, different);
+    check("40 frames through the helper: whole, HUD untouched, jitter in pixels of the small picture", !bad && different == 18 && all_whole());
+    check("world textures are sharper by log2(428/640), and only until the insert point",
+          near_to(sm.bias_scene, 0.25 + log(428.0 / 640) / log(2.0)) && sm.bias_after == 0.25f && !g_texture.wrong);
+
+    a = next_shot(e);
+    sm.other_matrix = 1;
+    small_frame(&s, a);
+    sm.other_matrix = 0;
+    check("a small view with a matrix nobody knows: not sent, but whole", !cam.sent && a->w == SMALL_W && all_whole());
+    check("and small again after it", small_wait(&s, e, SMALL_W, SMALL_H, hud) && all_whole());
+
+    // The helper stops answering, then dies, with small views on their way.
+    for (i = 0; i < 2; i++) {
+        for (k = 0; k < 4; k++) small_frame(&s, next_shot(e));
+        a = next_shot(e); b = next_shot(e);
+        if (i) TerminateProcess(helper, 1); else freeze(helper, 1);
+        k = has_jitter(a) && has_jitter(b) && a->w == SMALL_W && b->w == SMALL_W;
+        k &= small_frame(&s, a) == hud && !cam.sent;
+        k &= small_frame(&s, b) == hud && !cam.sent;
+        check(i ? "the helper dies: the two small pictures are stretched and whole" : "the helper is late: the two small pictures are stretched and whole", k && all_whole());
+        check("new views are whole and have no jitter", view_is_whole(next_shot(e)) && !has_jitter(next_shot(e)));
+        if (!i) freeze(helper, 0);
+        CloseHandle(helper);
+        check("after a pause it is small again, every frame whole", small_wait(&s, e, SMALL_W, SMALL_H, hud) && all_whole());
+        helper = open_helper();
+    }
+
+    // The key, with two views on their way.
+    for (k = 0; k < 4; k++) small_frame(&s, next_shot(e));
+    a = next_shot(e); b = next_shot(e);
+    rt_switch(0);
+    small_frame(&s, a); small_frame(&s, b);
+    k = a->w == SMALL_W && b->w == SMALL_W && small_run(&s, e, 8, SMALL_W, SMALL_H, hud) == 0;
+    check("switched off: whole all the way, and the game draws at full size", k && all_whole() && g_texture.bias == 0.25f);
+    rt_switch(1);
+    check("switched on again", small_wait(&s, e, SMALL_W, SMALL_H, hud) && all_whole());
+
+    // Not possible: DLAA instead.
+    small_frame(&s, next_shot(e));
+    a = next_shot(e);
+    sm.other_function = 1;
+    small_frame(&s, a);
+    sm.other_function = 0;
+    for (i = 0, b = NULL; i < 1000 && !(b && cam.sent && has_jitter(b)); i++) { b = next_shot(e); small_frame(&s, b); Sleep(5); }
+    check("a reason to stop: DLAA takes over", b->w == W && cam.sent && log_has("small scene: off, the game uses another function"));
+    CloseHandle(open_helper());
+    CloseHandle(helper);
+    small_close(&s);
+    check("the log counts the stretched frames", log_has("frames were only stretched, without DLSS"));
+    return g_failed;
+}
+
+// Motion vectors of the world, the weapon and characters, in pixels of the small picture.
+static int small_motion(void)
+{
+    scene s;
+    actor a[ACTORS] = { { 0 } };
+    int i, f = 0, bad = 0;
+    long own = 0;
+    double worst = 0, largest = 0;
+    check("the helper gets ready", act_ready(&s, "debug_copy=1\nmode=Quality"));
+    for (i = 0; i < 4; i++) { a[i].on = a[i].own = 1; a[i].mesh = i > 1; }
+    stand(&a[0], 0, -160, -40, 330); stand(&a[1], 0, 40, -50, 380); stand(&a[2], 0, 75, -40, 450); stand(&a[3], 0, 190, -130, 300);
+    for (i = 0; i < 100 && !(cam.sent && cam.now->w == 212); i++) act_frame(&s, f, a);
+    act_frame(&s, f++, a);
+    check("212x120 for 320x180", cam.now->w == 212 && cam.now->h == 120);
+    cam.weapon_wrong = 0;
+    for (i = 0; i < 24; i++) {
+        a[0].at[0] += 9; a[0].at[1] = -40 + 300 + 12 * sin(i * 0.9); a[0].bend = 0.5 * sin(i * 0.8); a[0].yaw += 0.05;
+        a[1].at[2] -= 7; a[1].bend = 0.4 * cos(i * 0.7);
+        a[2].yaw -= 0.08; a[2].bend = 0.02 * i;
+        a[3].at[0] += 4;
+        act_frame(&s, f++, a);
+        bad += !act_good(1, 0) || cam.now->w != 212 || !has_jitter(cam.now);
+        worst = max(worst, cam.worst); largest = max(largest, cam.largest); own += act.own_pixels;
+    }
+    printf("        24 frames, %ld pixels of characters, largest motion %.1f pixels, error %.5f\n", own, largest, worst);
+    check("a moving camera and moving characters: every vector is right", !bad && largest > 3);
+    check("the weapon has no motion, the context is untouched", !cam.weapon_wrong && rt.same_state);
+    rt_switch(2);
+    for (i = 0; i < 6; i++) act_frame(&s, f, a);
+    act_close();
+    cam_close(&s);
+    return g_failed;
+}
+
+static SIZE_T memory_used(void)
+{
+    typedef struct { DWORD cb, faults; SIZE_T peak, set, qpp, qp, qnp, qn, page, peak_page, private_bytes; } counters;
+    typedef BOOL (WINAPI *get_t)(HANDLE, counters*, DWORD);
+    counters c = { sizeof c };
+    ((get_t)(void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo"))(GetCurrentProcess(), &c, sizeof c);
+    return c.private_bytes;
+}
+
+// The menu's mode line, again and again.
+static int small_modes(void)
+{
+    static const struct { const char* name; int w, h; } k_modes[] = { { "Quality", 428, 240 }, { "Balanced", 372, 208 }, { "Performance", 320, 180 }, { "DLAA", 640, 360 } };
+    enum { W = 640, H = 360, ROUNDS = 5 };
+    scene s;
+    eye e = look_from(500, 100, 0, 0.4, 0.1, 82, W, H);
+    char text[16];
+    UINT hud;
+    ULONG dev_refs = 0, ctx_refs = 0;
+    DWORD handles = 0;
+    SIZE_T memory = 0;
+    int r, m, i, bad = 0;
+    game_build();
+    small_ini(0, "debug_copy=1");
+    load_plugin();
+    small_open(&s, W, H);
+    hud = small_frame(&s, next_shot(e));
+    for (i = 0; i < 2000 && !cam.sent; i++) { small_frame(&s, next_shot(e)); Sleep(5); }
+    for (i = 0; i < 20; i++) { shot* p = next_shot(e); small_frame(&s, p); bad += !cam.sent || p->w != W || !cam.message.exposure_scale; }
+    check("without a mode in the ini: DLAA, full size, every frame", !bad && all_whole());
+    check("and nothing is hooked for textures", *game_slot_at(0x168) == game_at(0x651CA0) && !log_has("hook: set texture"));
+    press(VK_ADD); small_frame(&s, next_shot(e));
+    press(VK_NUMPAD2); small_frame(&s, next_shot(e));
+    for (r = 0; r < ROUNDS; r++) for (m = 0; m < 4; m++) {
+        press(VK_NUMPAD6);
+        bad += small_frame(&s, next_shot(e)) != hud;
+        ini_text("mode", text);
+        bad += strcmp(text, k_modes[m].name) != 0;
+        cam.sent = 0;
+        for (i = 0; i < 2000 && !(cam.sent && has_jitter(cam.now) && cam.now->w == (UINT)k_modes[m].w); i++) { bad += small_frame(&s, next_shot(e)) != hud; Sleep(5); }
+        for (i = 0; i < 6; i++) {
+            shot* p = next_shot(e);
+            bad += small_frame(&s, p) != hud || !cam.sent || p->w != (UINT)k_modes[m].w || p->h != (UINT)k_modes[m].h || !has_jitter(p);
+            bad += !near_to(sm.bias_scene, 0.25 + log((double)k_modes[m].w / W) / log(2.0));
+        }
+        CloseHandle(open_helper());
+        if (m < 3) continue;
+        for (i = 0; i < 12; i++) small_frame(&s, next_shot(e));   // the textures for the stretch are let go
+        ID3D11DeviceContext_Flush(s.ctx);
+        if (r == 1) { dev_refs = refs(s.dev); ctx_refs = refs(s.ctx); memory = memory_used(); GetProcessHandleCount(GetCurrentProcess(), &handles); }
+    }
+    {
+        DWORD handles_now;
+        double grown = ((double)memory_used() - (double)memory) / (1 << 20);
+        GetProcessHandleCount(GetCurrentProcess(), &handles_now);
+        printf("        %d changes; references on the device %lu and %lu, handles %lu and %lu, memory %+.1f MB\n", ROUNDS * 4, dev_refs, refs(s.dev), handles, handles_now, grown);
+        check("all four modes in turn, saved in the ini, every frame whole", !bad && all_whole());
+        check("changing does not leak references, handles or memory", refs(s.dev) <= dev_refs && refs(s.ctx) == ctx_refs && handles_now <= handles + 8 && grown < 8);
+    }
+    // The text of the menu keeps what it draws with, so not everything can be released here.
+    rt_switch(2);
+    for (i = 0; i < 500 && rt_state() != RT_IDLE; i++) Sleep(10);
+    small_run(&s, e, 6, 0, 0, hud);
+    check("switched off: every frame whole, no helper", rt_state() == RT_IDLE && !rt_helper() && all_whole());
     return g_failed;
 }

@@ -90,6 +90,7 @@ static int rt_panel(void)
     save_bmp("menu", &s, g_look.pixels);
 
     press(VK_NUMPAD2); frame(&s, 1, NULL);
+    press(VK_NUMPAD2); frame(&s, 1, NULL);
     press(VK_NUMPAD6); frame(&s, 1, NULL);
     frame(&s, 1, NULL);
     cam_last(&last);

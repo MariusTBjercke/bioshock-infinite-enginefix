@@ -151,6 +151,17 @@ static void __fastcall game_set_view(game_renderer* r, void* edx, const char* vi
     (void)r; (void)edx; (void)view; (void)vp; (void)origin;
     g_viewsBound++;
 }
+// Set a texture: only the bias of the sampler and that the arguments come through.
+static struct { float bias; int calls, wrong; } g_texture;
+static void __fastcall game_set_texture(game_renderer* r, void* edx, void* shader, UINT slot, UINT sampler_slot, const char* state,
+                                        void* texture, float bias, float largest, float smallest)
+{
+    (void)r; (void)edx;
+    g_texture.calls++;
+    g_texture.bias = state ? *(const float*)(state + 0x10) : 99;
+    g_texture.wrong += shader != (void*)1 || slot != 2 || sampler_slot != 3 || texture != (void*)5 || bias != 0 || largest != -1 || smallest != -1 ||
+                       (state && (*(const UINT*)state != 0x55 || *(const UINT*)(state + 0x30) != 0x77));
+}
 typedef void* (__fastcall *make_scene_t)(void*, void*, void* family, void* canvas, UINT x);
 // The game's call, with the code in front of it: push edi, mov edi,[esp+8], mov edx,ecx,
 // mov eax,[esp+0Ch], push [esp+10h], 3 x nop, mov ecx,edx, push eax, push edi, call, pop edi, ret 0Ch
@@ -215,6 +226,7 @@ static void game_build(void)
     game_function(0x1FC, 0x6471E0, "\x53\x55\x56\x8B\x74\x24\x10\x8B\xE9\x5E\x5D\x5B", 12, (void*)game_draw);
     game_function(0x218, 0x6472C0, "\x83\xEC\x0C\x53\x55\x8B\x6C\x24\x18\x5D\x5B\x83\xC4\x0C", 14, (void*)game_draw_up);
     game_function(0x1AC, 0x652620, "\x55\x8B\xEC\x83\xE4\xF0\x81\xEC\xD8\0\0\0\x8B\xE5\x5D", 15, (void*)game_set_view);
+    game_function(0x168, 0x651CA0, "\x51\x53\x8B\x5C\x24\x1C\x8D\x54\x24\x18\x5B\x59", 12, (void*)game_set_texture);
     game_code(0x4951C0, "\x53\x8B\xDC\x83\xEC\x08\x83\xE4\xF0\x8B\xE3\x5B", 12, (void*)game_make_scene_renderer);
     game_scene_call();
     // Pieces of the two functions that use the constants. The stand-in never runs these.
@@ -236,6 +248,7 @@ typedef void (__fastcall *set_state_t)(game_renderer*, void*, void*);
 typedef void (__fastcall *game_draw_t)(game_renderer*, void*, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT);
 typedef void (__fastcall *game_draw_up_t)(game_renderer*, void*, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT);
 typedef void (__fastcall *set_view_t)(game_renderer*, void*, const char* view, const float* vp, const float* origin);
+typedef void (__fastcall *set_texture_t)(game_renderer*, void*, void* shader, UINT, UINT, const char* state, void* texture, float, float, float);
 #define GAME(type, offset) ((type)g_renderer.table[(offset) / 4])
 
 static void* make_shader(UINT offset, const void* code, SIZE_T size)

@@ -22,6 +22,7 @@
 #include "motion_pass.h"
 #include "picture_compare.h"
 #include "small_scene.h"
+#include "texture_bias.h"
 #include "trace.h"
 #include <d3d11_4.h>
 #include <stdlib.h>
@@ -33,12 +34,15 @@ typedef struct {
     ID3D11Device* device;
     ID3D11DeviceContext* context;
     ID3D11DeviceContext4* context4;
-    UINT width, height;
+    int mode;
+    UINT width, height;                            // of the scene
+    UINT full_width, full_height;                  // of the picture; the same with DLAA
     helper helper;
     ID3D11Texture2D* slot[DSF_DLSS5_SLOT_COUNT];   // shared with the helper; no mask
     ID3D11Fence *in, *out;
     UINT64 frame;                                  // the last number sent
     ID3D11RenderTargetView* motion;                // of the motion slot; with show_motion of the colour slot
+    ID3D11ShaderResourceView* result;              // of the output slot, only when a small scene is just copied
     motion_pass pass;
 } session;
 
@@ -59,7 +63,7 @@ static ULONGLONG g_notBefore;       // no new session before this GetTickCount64
 static int g_failures, g_threadStarted, g_helloed;
 static UINT g_left, g_timeouts;     // frames left alone after a failure, for the summary
 static UINT g_freeMb;
-static struct { timing wait, off, on; double helper_gpu; UINT resets, lost, no_stencil; } g_time;   // off, on: whole frames
+static struct { timing wait, off, on; double helper_gpu; UINT resets, lost, no_stencil, stretched; } g_time;   // off, on: whole frames
 static volatile DWORD g_helperPid;
 
 // Only the drawing thread:
@@ -125,13 +129,13 @@ static void leave(const char* why, int kind)
 
 // ---- opening and closing a session (our thread) -------------------------
 
-static ID3D11Texture2D* shared_texture(session* s, DXGI_FORMAT format, UINT bind, uint64_t* handle)
+static ID3D11Texture2D* shared_texture(session* s, UINT width, UINT height, DXGI_FORMAT format, UINT bind, uint64_t* handle)
 {
     D3D11_TEXTURE2D_DESC d = { 0 };
     ID3D11Texture2D* t = NULL;
     IDXGIResource1* r;
     HANDLE h = NULL;
-    d.Width = s->width; d.Height = s->height;
+    d.Width = width; d.Height = height;
     d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
     d.Format = format;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE | bind;
@@ -172,12 +176,18 @@ static const char* configure(session* s)
     int i, made = 1, opened;
     c.width = s->width;
     c.height = s->height;
+    if (s->mode) {
+        c.output_width = s->full_width;
+        c.output_height = s->full_height;
+        c.quality = MODES - 1 - s->mode;      // NVIDIA's numbers: 0 Performance, 1 Balanced, 2 Quality
+    }
     c.flags = DSF_DLSS5_CONFIG_CLIENT_CREATES;
     c.feature = DSF_DLSS5_FEATURE_DLAA;
     c.preset = g_cfg.preset;
     for (i = 0; made && i < DSF_DLSS5_SLOT_MASK; i++) {
         c.formats[i] = format[i];
-        s->slot[i] = shared_texture(s, format[i], i == DSF_DLSS5_SLOT_OUTPUT ? D3D11_BIND_UNORDERED_ACCESS :
+        int out = i == DSF_DLSS5_SLOT_OUTPUT;
+        s->slot[i] = shared_texture(s, out ? s->full_width : s->width, out ? s->full_height : s->height, format[i], i == DSF_DLSS5_SLOT_OUTPUT ? D3D11_BIND_UNORDERED_ACCESS :
                                     i == DSF_DLSS5_SLOT_MOTION || (i == DSF_DLSS5_SLOT_COLOR && g_cfg.show_motion) ?
                                     D3D11_BIND_RENDER_TARGET : 0, &c.textures[i]);
         made = s->slot[i] != NULL;
@@ -186,6 +196,8 @@ static const char* configure(session* s)
         made = motion_open(&s->pass, s->device) &&
                SUCCEEDED(ID3D11Device_CreateRenderTargetView(s->device, (ID3D11Resource*)
                          s->slot[g_cfg.show_motion ? DSF_DLSS5_SLOT_COLOR : DSF_DLSS5_SLOT_MOTION], NULL, &s->motion));
+    if (made && s->mode && !g_cfg.runtime)   // copies only: the corner of the result is stretched
+        made = SUCCEEDED(ID3D11Device_CreateShaderResourceView(s->device, (ID3D11Resource*)s->slot[DSF_DLSS5_SLOT_OUTPUT], NULL, &s->result));
     if (made) why = helper_ask(&s->helper, DSF_DLSS5_MSG_CONFIGURE, &c, sizeof c, DSF_DLSS5_MSG_CONFIGURE_ACK, &a, sizeof a, 15000);
     // The helper has its own handles now.
     for (i = 0; i < DSF_DLSS5_SLOT_COUNT; i++) if (c.textures[i]) CloseHandle((HANDLE)(uintptr_t)c.textures[i]);
@@ -252,6 +264,7 @@ static const char* open_session(session* s, int* kind)
     if (why) return why;
     logf_("roundtrip: ready, %ux%u, colour and result R16G16B16A16_FLOAT, depth R32_FLOAT, %.0f ms after the start, "
           "%u MB of address space free", s->width, s->height, now_ms() - t, g_freeMb);
+    if (s->mode) logf_("small scene: %s, %ux%u for %ux%u", roundtrip_mode_name(s->mode), s->width, s->height, s->full_width, s->full_height);
     return NULL;
 }
 
@@ -265,6 +278,7 @@ static void close_session(session* s)
     motion_close(&s->pass);
     characters_close();
     DROP(s->motion);
+    DROP(s->result);
     for (i = 0; i < DSF_DLSS5_SLOT_COUNT; i++) DROP(s->slot[i]);
     DROP(s->in);
     DROP(s->out);
@@ -285,7 +299,7 @@ static double part_below(const timing* t, double part)
 
 static void summary(void)
 {
-    static struct { timing wait, off, on; double helper_gpu; UINT resets, lost, no_stencil; } t;   // only our thread comes here
+    static struct { timing wait, off, on; double helper_gpu; UINT resets, lost, no_stencil, stretched; } t;   // only our thread comes here
     UINT left, timeouts;
     EnterCriticalSection(&g_lock);
     memcpy(&t, &g_time, sizeof t);
@@ -299,6 +313,7 @@ static void summary(void)
               part_below(&t.wait, 0.99), t.wait.worst, t.helper_gpu / t.wait.frames, timeouts, left, g_freeMb);
     if (t.wait.frames && g_cfg.camera)
         logf_("roundtrip: history dropped %u times, %u frames without a known camera, %u without the weapon's stencil", t.resets, t.lost, t.no_stencil);
+    if (t.stretched && !g_cfg.small_scene) logf_("small scene: %u frames were only stretched, without DLSS", t.stretched);
     if (g_cfg.characters) {
         characters_count n;
         characters_counted(&n);
@@ -376,6 +391,20 @@ static DWORD WINAPI session_thread(LPVOID unused)
 
 // ---- the drawing thread -------------------------------------------------
 
+static const char* const k_mode[MODES] = { "DLAA", "Quality", "Balanced", "Performance" };
+const char* roundtrip_mode_name(int mode) { return k_mode[mode]; }
+
+// The mode that can be used: DLAA when small is not possible.
+static int mode_now(void) { return g_cfg.camera && !g_cfg.small_scene && !g_noSmall ? g_cfg.mode : 0; }
+
+// The size of the scene behind a picture of this size. Multiples of four, because the game divides it.
+static void size_of_scene(int mode, UINT width, UINT height, UINT* w, UINT* h)
+{
+    static const double part[MODES] = { 1, 1 / 1.5, 0.58, 0.5 };
+    *w = (UINT)(width * part[mode] / 4 + 0.5) * 4;
+    *h = (UINT)(height * part[mode] / 4 + 0.5) * 4;
+}
+
 static void ask_for_session(const scene_inputs* in)
 {
     HANDLE h;
@@ -390,8 +419,10 @@ static void ask_for_session(const scene_inputs* in)
     g_s.context = in->context;
     ID3D11Device_AddRef(g_s.device);
     ID3D11DeviceContext_AddRef(g_s.context);
-    g_s.width = in->width;
-    g_s.height = in->height;
+    g_s.width = g_s.full_width = in->width;
+    g_s.height = g_s.full_height = in->height;
+    g_s.mode = mode_now();
+    if (g_s.mode) size_of_scene(g_s.mode, in->width, in->height, &g_s.width, &g_s.height);
     g_state = STARTING;
     SetEvent(g_wake);
 }
@@ -446,6 +477,14 @@ static UINT draw_motion(session* s, const scene_inputs* in, const camera* now, i
 
 // ---- one frame ----------------------------------------------------------
 
+// The scene may be the upper left corner of the game's texture.
+static void copy_corner(session* s, int slot, ID3D11Texture2D* from)
+{
+    D3D11_BOX box = { 0, 0, 0, 0, 0, 1 };
+    box.right = s->width; box.bottom = s->height;
+    ID3D11DeviceContext_CopySubresourceRegion(s->context, (ID3D11Resource*)s->slot[slot], 0, 0, 0, 0, (ID3D11Resource*)from, 0, &box);
+}
+
 #define COPY(to, from) ID3D11DeviceContext_CopyResource(s->context, (ID3D11Resource*)(to), (ID3D11Resource*)(from))
 
 // Returns why the picture was not replaced, or NULL. Copies and fences change no state of the context,
@@ -459,8 +498,13 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
     double t, limit = g_cfg.rt_timeout_ms;
     UINT64 n = ++s->frame;
 
-    if (!g_cfg.show_motion) COPY(s->slot[DSF_DLSS5_SLOT_COLOR], in->color);
-    COPY(s->slot[DSF_DLSS5_SLOT_DEPTH], in->depth);
+    if (s->mode) {
+        if (!g_cfg.show_motion) copy_corner(s, DSF_DLSS5_SLOT_COLOR, in->color);
+        copy_corner(s, DSF_DLSS5_SLOT_DEPTH, in->depth);
+    } else {
+        if (!g_cfg.show_motion) COPY(s->slot[DSF_DLSS5_SLOT_COLOR], in->color);
+        COPY(s->slot[DSF_DLSS5_SLOT_DEPTH], in->depth);
+    }
     if (now) {
         f.flags = draw_motion(s, in, now, cut);
         f.jitter[0] = now->jitter[0];
@@ -490,7 +534,8 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
     reached = ID3D11Fence_GetCompletedValue(s->out);
     if (reached < n || reached == ~0ull) return "the helper's fence is not where it should be";
     if (FAILED(ID3D11DeviceContext4_Wait(s->context4, s->out, n))) return "the fence cannot be waited for";
-    COPY(in->color, s->slot[DSF_DLSS5_SLOT_OUTPUT]);
+    if (!s->result) COPY(in->color, s->slot[DSF_DLSS5_SLOT_OUTPUT]);   // otherwise make_whole does it
+    g_cameBack = 1;
     count_time(&g_time.wait, t);
     if (a.gpu_ms > 0) g_time.helper_gpu += a.gpu_ms;
     g_waited = t;
@@ -505,7 +550,6 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
             logf_("trace: this frame has jitter %.4f, %.4f and %s", f.jitter[0], f.jitter[1],
                   f.flags & DSF_DLSS5_FRAME_RESET ? "no history" : "motion vectors");
     }
-    g_cameBack = 1;
     g_backCount++;
     if (n == 1) logf_("roundtrip: the first frame came back after %.2f ms", t);
     return NULL;
@@ -548,9 +592,12 @@ static void one_frame(session* s, const scene_inputs* in)
     BOOL value = FALSE;
     const char* why;
     camera now;
-    int cut = 0, known = g_cfg.camera && camera_current(&now, &cut);
+    int cut = 0, known = g_cfg.camera && camera_current(&now, &cut), corner;
+    UINT width = in->width, height = in->height;
+    float jitter[2];
     if (in->device != s->device || in->context != s->context) { leave("the game has another device", CHANGED); return; }
-    if (in->width != s->width || in->height != s->height) { leave(k_resized, CHANGED); return; }
+    if (in->width != s->full_width || in->height != s->full_height) { leave(k_resized, CHANGED); return; }
+    if (g_on && s->mode != mode_now()) { leave("another mode", CHANGED); return; }
     if (!g_on && (!known || (now.jitter[0] == 0 && now.jitter[1] == 0))) return;   // the last ones after switching off
     if (g_cfg.camera && !known) {
         // Better no DLAA than one with the matrices of another frame.
@@ -562,9 +609,13 @@ static void one_frame(session* s, const scene_inputs* in)
         return;
     }
     if (g_trust < 100) g_trust++;
+    // The first views after a start or a change have the other size. They are only made whole.
+    corner = camera_small(&width, &height, jitter);
+    if (corner != (s->mode != 0) || width != s->width || height != s->height) return;
     // Copies obey a predicate too: the game's picture would stay, but ours would be old.
     ID3D11DeviceContext_GetPredication(s->context, &predicate, &value);
     if (predicate) ID3D11DeviceContext_SetPredication(s->context, NULL, FALSE);
+    if (g_compare && corner) { g_compare = 0; logf_("compare: not possible while the scene is drawn small"); }
     if (g_compare && dlaa_trace_state() != 2) {   // not in a frame that is being traced
         g_compare = 0;
         why = compared_frame(s, in, known ? &now : NULL, cut);
@@ -583,13 +634,6 @@ static void one_frame(session* s, const scene_inputs* in)
 
 // ---- the scene drawn small ----------------------------------------------
 
-// The size for the scene behind a picture of this size. Multiples of four, because the game divides it.
-static void size_of_scene(UINT width, UINT height, UINT out[2])
-{
-    out[0] = (UINT)(width / 1.5 / 4 + 0.5) * 4;
-    out[1] = (UINT)(height / 1.5 / 4 + 0.5) * 4;
-}
-
 void roundtrip_small_off(const char* why)
 {
     camera_scene(0, 0);
@@ -602,15 +646,16 @@ static void plan_next(const scene_inputs* in)
 {
     UINT size[2] = { 0, 0 };
     camera now;
-    int cut, wanted = g_on && !g_noSmall && g_cfg.small_scene && camera_current(&now, &cut);
-    if (wanted) {
-        size_of_scene(in->width, in->height, size);
+    int cut, ready = g_state == READY && g_s.mode && g_s.mode == mode_now() && g_s.full_width == in->width && g_s.full_height == in->height;
+    if (g_on && !g_noSmall && (g_cfg.small_scene || ready) && camera_current(&now, &cut)) {
+        size_of_scene(ready ? g_s.mode : max(g_cfg.mode, 1), in->width, in->height, &size[0], &size[1]);
+        if (ready) texture_bias_hook();
         if (!small_scene_open(in->device, in->width, in->height)) {
             roundtrip_small_off("the textures for it cannot be made");
             size[0] = size[1] = 0;
         }
     }
-    if (size[0] && (size[0] != g_small[0] || size[1] != g_small[1])) logf_("small scene: %ux%u for %ux%u", size[0], size[1], in->width, in->height);
+    if (size[0] && !ready && (size[0] != g_small[0] || size[1] != g_small[1])) logf_("small scene: %ux%u for %ux%u", size[0], size[1], in->width, in->height);
     if (size[0]) memcpy(g_small, size, sizeof size);
     camera_scene(size[0], size[1]);
     g_planned = size[0] != 0;
@@ -621,8 +666,10 @@ static void make_whole(const scene_inputs* in)
 {
     UINT width, height;
     float jitter[2];
+    ID3D11ShaderResourceView* from = !g_cameBack ? in->color_view : g_s.result;   // NULL: DLSS made it whole
     if (!camera_small(&width, &height, jitter)) return;
-    if (!small_scene_stretch(in, in->color_view, width, height, jitter)) roundtrip_small_off("the picture cannot be stretched");
+    if (!g_cameBack) g_time.stretched++;
+    if (!small_scene_stretch(in, from, width, height, jitter)) roundtrip_small_off("the picture cannot be stretched");
 }
 
 void roundtrip_frame(const scene_inputs* in)
@@ -659,7 +706,7 @@ void roundtrip_enable(void)
     logf_("roundtrip: on, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.runtime ? "DLAA" : g_cfg.small_scene ? "small scene without DLSS" : "copies only", g_cfg.rt_key,
           g_cfg.rt_timeout_ms, g_cfg.rt_min_free_mb);
     if (g_cfg.camera)
-        logf_("dlaa: preset %c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X)", 'A' + g_cfg.preset - 1,
+        logf_("dlaa: mode %s, preset %c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X)", roundtrip_mode_name(g_cfg.mode), 'A' + g_cfg.preset - 1,
               g_cfg.jitter ? "on" : "off", g_cfg.motion ? "on" : "off", g_cfg.show_motion ? " and shown instead of the picture" : "",
               g_cfg.fixed_jitter[0], g_cfg.fixed_jitter[1], g_cfg.exposure, g_cfg.exposure_key);
 }
@@ -720,6 +767,7 @@ roundtrip_state_now roundtrip_look(void)
     r.on = g_on;
     r.ready = g_state == READY || g_cfg.small_scene;
     r.no_small = g_noSmall;
+    if (g_planned) { r.width = g_small[0]; r.height = g_small[1]; }
     r.came_back = g_cameBack;
     r.why = g_gaveUp;
     r.exposure = g_exposure;
@@ -729,6 +777,16 @@ roundtrip_state_now roundtrip_look(void)
 }
 
 void roundtrip_set_exposure(float to) { g_exposure = to; }
+
+void roundtrip_set_mode(int mode)
+{
+    EnterCriticalSection(&g_lock);
+    g_cfg.mode = mode;
+    g_noSmall = NULL;
+    logf_("dlaa: mode %s", k_mode[mode]);
+    if (!g_cfg.small_scene) leave("another mode", CHANGED);
+    LeaveCriticalSection(&g_lock);
+}
 
 void roundtrip_restart(void)
 {

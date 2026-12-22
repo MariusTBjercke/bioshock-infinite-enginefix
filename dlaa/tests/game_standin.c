@@ -7,7 +7,9 @@
 //   BioShockInfinite.exe real hardware       DLAA itself, on an RTX card, with nvngx_dlss.dll in the
 //                                            dlaa folder: four cameras, somebody who walks by, and
 //                                            what faults would look like;
-//                                            "real 2 hardware" runs only the second camera
+//                                            "real 2 hardware" runs only the second camera,
+//                                            "real quality hardware" compares Quality, Balanced and
+//                                            Performance with DLAA and with a plain stretch
 //
 // It draws with Windows' software renderer (WARP). "hardware" uses the graphics card: only do that
 // when no game is running, a mistake here can reset the driver for every program.
@@ -1025,7 +1027,7 @@ static const struct { const char* name; int (*run)(void); } k_scenarios[] = {
     { "dlaa-motion", dlaa_motion }, { "dlaa-frames", dlaa_frames }, { "dlaa-jitter", dlaa_jitter }, { "dlaa-view", dlaa_view },
     { "dlaa-missing", dlaa_missing }, { "dlaa-refused", dlaa_refused }, { "dlaa-bytes", dlaa_bytes },
     { "dlaa-characters", dlaa_characters }, { "dlaa-characters-off", dlaa_characters_off },
-    { "dlaa-small", small_plain },
+    { "dlaa-small", small_plain }, { "dlaa-quality", small_quality }, { "dlaa-quality-motion", small_motion }, { "dlaa-modes", small_modes },
     { "dlaa-characters-bytes", dlaa_characters_bytes }, { "dlaa-characters-view", dlaa_characters_view },
 };
 #define SCENARIOS (int)(sizeof k_scenarios / sizeof k_scenarios[0])
@@ -1095,6 +1097,7 @@ int main(int argc, char** argv)
     if (argc > 1) {
         if (!strcmp(argv[1], "--game-pid")) return 7;   // started as the helper, see rt_wrong
         if (!strcmp(argv[1], "old")) return old_design(argc > 2 ? argv[2] : NULL);
+        if (argc > 2 && !strcmp(argv[1], "real") && !strcmp(argv[2], "quality")) return dlaa_real_quality();
         if (!strcmp(argv[1], "real")) return argc > 3 ? dlaa_real(atoi(argv[2]), atoi(argv[3])) : argc > 2 ? dlaa_real_all(atoi(argv[2]), atoi(argv[2])) : dlaa_real_all(1, 6);
         for (i = 0; i < SCENARIOS; i++) if (!strcmp(argv[1], k_scenarios[i].name)) return k_scenarios[i].run();
         return 1;

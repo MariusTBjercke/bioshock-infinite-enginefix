@@ -135,20 +135,20 @@ and bloom or depth of field do not.
   that set a texture with its sampler. It is there for screenshots made of tiles and is 0 otherwise (**confirmed**).
 - Table slot `+0x168`, `0x651CA0`, sets a texture for the pixel shader. In the code searched all 203 direct calls
   of the renderer come through this one of the four (**confirmed**).
-- `0x6493A0` makes a copy of the sampler with this bias and keeps it for the next time. It **replaces** the
-  sampler's own bias, and only when the sum is not 0 (**confirmed**).
+- `0x6493A0` makes the sampler. When the bias is 0 it looks it up by its whole description and keeps it for the next
+  time. When it is not 0, the bias **replaces** the sampler's own, and the lookup is **left out**: it calls
+  CreateSamplerState every time (`0x649476`, **confirmed**). That is once for each texture of each draw.
 - **Do not write to `0x131E168`.** The game thread sets it to 0 in every frame (`0x3A64FE`), while the other thread
   draws.
 
-**Way to do it:** let the instruction in `0x651CA0` read a float of our own.
+**Way to do it** (`texture_bias.c`): not through the game's bias, but through slot `+0x168` of the table. No code is
+changed. Our function copies the sampler's description (fourth argument; 8 bytes, then a D3D11_SAMPLER_DESC),
+adds the bias to the copy, and passes the copy on. The game's own lookup then finds it from the second time on, and
+the sampler keeps the bias it had. The slot is only hooked when the scene is first drawn small.
 
-| RVA | Bytes now | Change |
-|---|---|---|
-| `0x651CB0` | `F3 0F 10 05 68 E1 71 01` (movss xmm0, [0x131E168]; the address moves with the exe) | the last four bytes: address of our float |
-
-Our float is written on the drawing thread only: -0.585 when the main view is first bound, 0 at the insert point
-and at the end of the frame. Post-processing, the HUD and scene captures drawn before the view then keep 0. Textures with one level
-(shadow maps, screen pictures) do not change with a bias. Give the value a line in the ini: some prefer a
+The bias is set on the drawing thread only: log2(render/output), -0.585 for Quality, when the main view is first
+bound, 0 at the insert point and at the end of the frame. Post-processing, the HUD and scene captures drawn before the view then keep 0. Textures with one level
+(shadow maps, screen pictures) do not change with a bias. `[dlaa] texture_bias` is added to it: some prefer a
 little more or less.
 
 Not known: whether any world texture goes another way (slot `+0x144` sets one without bias), and whether cube
@@ -157,7 +157,9 @@ checked); start with -0.585.
 
 ## 5. Our own parts
 
-| Part | Now | For Quality |
+Built: `[dlaa] mode=DLAA`, `Quality`, `Balanced` or `Performance`, also a line in the menu.
+
+| Part | With DLAA | With Quality |
 |---|---|---|
 | `camera.c` | demands view size = back buffer | keep that test for the game's values; then write the small rectangle, `+0x4F0`, `+0xB0`/`+0xB4`; jitter and `width`/`height` in render pixels |
 | Jitter | 16 positions | 8 * 1.5 * 1.5 = **18** |
@@ -168,7 +170,19 @@ checked); start with -0.585.
 | Motion scale | 1, 1 | 1, 1 (render pixels) |
 | Exposure | from the game | the same |
 | New | | stretch for colour (way out), depth and light shafts; restore of the rectangle; texture bias |
-| Switching DLAA / Quality | | new CONFIGURE and no history; shrink first when the session is ready |
+| Switching DLAA / Quality | | a new session of the helper and no history; the views become small when it is ready |
+
+| Mode | Part of width and height | 3840x2160 from | Jitter positions | Texture bias |
+|---|---|---|---:|---:|
+| Quality | 2/3 | 2560x1440 | 18 | -0.585 |
+| Balanced | 0.58 | 2228x1252 | 24 | -0.786 |
+| Performance | 1/2 | 1920x1080 | 32 | -1 |
+
+Sizes are rounded to four pixels, because the game divides them by four for light shafts and bloom.
+
+**A small view without a result** (time limit, helper gone, starting, a matrix nobody knows) is stretched, with its
+jitter taken out. A full-size view that arrives in a small session is left alone. When the scene cannot be drawn small
+(section 3), DLAA takes over until somebody presses `*` or chooses a mode.
 
 GPU memory for the shared textures falls: about 125 MB instead of 199 MB, plus some 100 MB for our own full-size
 textures if the plain stretch keeps one of each.
@@ -199,8 +213,7 @@ weapon shows depth of field. No trace is needed before the step is built.
 Look for: viewports 2560x1440 in rows 2 to 17, 640x360 in row 15 and full size from row 20; colour and depth copies
 that hold the whole corner; shadows and lights that fit the objects.
 
-Then: DLSS with 18 jitter positions, light shafts, texture bias, and last a switch in the panel. Performance
-(1920x1080) needs only other numbers: 32 positions, bias -1, quality 0.
+Then `small_scene=0` and `mode=Quality`.
 
 ## Open questions
 

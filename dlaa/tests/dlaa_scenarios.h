@@ -181,7 +181,7 @@ static int moved_by(const char* before, const char* after, double dx, double dy,
 
 // ---- the camera's part of a frame ---------------------------------------
 
-typedef struct { char source[0x6D0]; eye e; char* view; game_scene_renderer* renderer; double jitter[2]; int made; } shot;
+typedef struct { char source[0x6D0]; eye e; char* view; game_scene_renderer* renderer; double jitter[2]; int made; UINT w, h; } shot;   // w, h: drawn with so many pixels
 
 static struct {
     shot *now, *before;          // drawn in this frame, and the last one that came back
@@ -198,7 +198,8 @@ static struct {
     ID3D11DepthStencilState* mark;
     int (*truth)(UINT x, UINT y, double* want);   // characters.h: another motion, or 0 to leave the pixel out
 } cam;
-#define WEAPON(x, y, s) ((x) >= (s)->w * 3 / 4 && (y) >= (s)->h * 3 / 4)
+#define WEAPON(x, y, p) ((x) >= (p)->w * 3 / 4 && (y) >= (p)->h * 3 / 4)
+static eye drawn_eye(const shot* p) { eye e = p->e; e.w = p->w; e.h = p->h; return e; }
 
 static float from_half(unsigned short h)
 {
@@ -228,6 +229,7 @@ static void take_shot(shot* p, eye e)
     p->view = r->views;
     p->renderer = r;
     p->e = e;
+    p->w = ((UINT*)(p->view + 0x54))[2]; p->h = ((UINT*)(p->view + 0x54))[3];
     p->jitter[0] = ((float*)(p->view + 0xB0))[8] * *(const float*)(p->view + 0x3C) / 2;
     p->jitter[1] = ((float*)(p->view + 0xB0))[9] * *(const float*)(p->view + 0x40) / -2;
 }
@@ -253,8 +255,9 @@ static void draw_camera(scene* s)
     D3D11_VIEWPORT v = { 0 };
     UINT x, y;
     double rel[3];
+    eye e = drawn_eye(cam.now);
     for (y = 0; y < s->h; y++) for (x = 0; x < s->w; x++)
-        cam.depth[y * s->w + x] = (float)seen_at(&cam.now->e, x + 0.5 - cam.now->jitter[0], y + 0.5 - cam.now->jitter[1], rel);
+        cam.depth[y * s->w + x] = x >= e.w || y >= e.h ? 0.5f : (float)seen_at(&e, x + 0.5 - cam.now->jitter[0], y + 0.5 - cam.now->jitter[1], rel);
     ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)rt.depth, 0, NULL, cam.depth, s->w * 4, 0);
     if (cam.cut) *(int*)(cam.now->view + 0x10A0) |= 2;
     if (!cam.no_view) bind_view(cam.now->view);
@@ -263,8 +266,8 @@ static void draw_camera(scene* s)
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 2, none);
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &s->hdr, cam.no_buffer ? NULL : s->dsv);
     ID3D11DeviceContext_OMSetDepthStencilState(c, cam.mark, 0x80);
-    v.TopLeftX = (float)(s->w * 3 / 4); v.TopLeftY = (float)(s->h * 3 / 4);
-    v.Width = (float)s->w - v.TopLeftX; v.Height = (float)s->h - v.TopLeftY; v.MaxDepth = 1;
+    v.TopLeftX = (float)(e.w * 3 / 4); v.TopLeftY = (float)(e.h * 3 / 4);
+    v.Width = (float)e.w - v.TopLeftX; v.Height = (float)e.h - v.TopLeftY; v.MaxDepth = 1;
     ID3D11DeviceContext_RSSetViewports(c, 1, &v);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&rt.other + 8);
     GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -280,20 +283,21 @@ static void check_motion(scene* s)
     matrix then = { { 0 } };
     D3D11_MAPPED_SUBRESOURCE m;
     UINT x, y;
+    eye e = drawn_eye(cam.now);
     int reset = cam.message.flags & DSF_DLSS5_FRAME_RESET, i;
     if (cam.before) then = times(turn_of(&cam.before->e), projection_of(&cam.before->e));
-    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)cam.read, (ID3D11Resource*)t);
+    if (t) ID3D11DeviceContext_CopySubresourceRegion(s->ctx, (ID3D11Resource*)cam.read, 0, 0, 0, 0, (ID3D11Resource*)t, 0, NULL);
     if (!t || FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)cam.read, 0, D3D11_MAP_READ, 0, &m))) { cam.worst = 1e9; return; }
-    for (y = 0; y < s->h; y++) {
+    for (y = 0; y < e.h; y++) {
         const unsigned short* row = (const unsigned short*)((const char*)m.pData + y * m.RowPitch);
-        for (x = 0; x < s->w; x++) {
+        for (x = 0; x < e.w; x++) {
             double got[2], want[2] = { 0, 0 }, rel[3], sx = x + 0.5 - cam.now->jitter[0], sy = y + 0.5 - cam.now->jitter[1], px, py, size;
             got[0] = from_half(row[x * 2]); got[1] = from_half(row[x * 2 + 1]);
-            if (!cam.no_buffer && WEAPON(x, y, s)) { if (got[0] != 0 || got[1] != 0) cam.weapon_wrong++; continue; }
+            if (!cam.no_buffer && WEAPON(x, y, cam.now)) { if (got[0] != 0 || got[1] != 0) cam.weapon_wrong++; continue; }
             if (!reset && cam.before) {
-                seen_at(&cam.now->e, sx, sy, rel);
+                seen_at(&e, sx, sy, rel);
                 for (i = 0; i < 3; i++) rel[i] += cam.now->e.at[i] - cam.before->e.at[i];
-                if (on_screen(rel, then, s->w, s->h, &px, &py)) { want[0] = max(-16000, min(16000, px - sx)); want[1] = max(-16000, min(16000, py - sy)); }
+                if (on_screen(rel, then, e.w, e.h, &px, &py)) { want[0] = max(-16000, min(16000, px - sx)); want[1] = max(-16000, min(16000, py - sy)); }
             }
             if (cam.truth && !cam.truth(x, y, want)) continue;
             size = max(fabs(want[0]), fabs(want[1]));
@@ -673,10 +677,12 @@ static int dlaa_bytes(void)
 
 // The right way, no anti-aliasing at all, parts left out, and faults: the numbers have to show them.
 enum { RIGHT, NONE, NO_MOTION, NO_JITTER, JITTER_REVERSED, JITTER_LATE, MOTION_REVERSED, JITTER_FLIPPED, WAYS,
-       PRESET_L = WAYS, PRESET_M, CAMERA_ONLY, PLAIN_EXPOSURE, ALL_WAYS };   // the last ones only when asked for: real 1 8 hardware
+       PRESET_L = WAYS, PRESET_M, CAMERA_ONLY, PLAIN_EXPOSURE,
+       QUALITY, STRETCHED, BALANCED, PERFORMANCE, ALL_WAYS };   // the last ones only when asked for: real 1 8 hardware, real quality hardware
 static const char* const k_ways[ALL_WAYS] = { "DLAA", "no anti-aliasing", "without motion vectors", "without jitter",
     "fault: jitter reversed", "fault: jitter of the frame before", "fault: motion reversed", "fault: jitter upside down",
-    "DLAA, preset L", "DLAA, preset M", "characters with the camera's motion", "DLSS's own exposure" };
+    "DLAA, preset L", "DLAA, preset M", "characters with the camera's motion", "DLSS's own exposure",
+    "Quality", "drawn as for Quality, only stretched", "Balanced", "Performance" };
 static const char* const k_paths[] = { "", "still", "turning", "sideways", "slow turn", "someone walks by", "the same, moving" };
 static void walker_open(scene* s);                // character_scenarios.h
 static void walker_draw(scene* s);
@@ -689,14 +695,17 @@ static double g_late[2];
 static void draw_real(scene* s)
 {
     ID3D11DeviceContext* c = s->ctx;
-    size_t i, n = (size_t)s->w * s->h * 4;
+    UINT i, k, w = cam.now->w, h = cam.now->h;
     double x = cam.now->jitter[0], y = cam.now->jitter[1];
     if (g_way == JITTER_REVERSED) { x = -x; y = -y; }
     if (g_way == JITTER_FLIPPED) y = -y;
     if (g_way == JITTER_LATE) { x = g_late[0]; y = g_late[1]; }
     g_late[0] = cam.now->jitter[0]; g_late[1] = cam.now->jitter[1];
-    synthetic_render(s->w, s->h, cam.now->made, (float)x, (float)y, g_linear, g_realDepth);
-    for (i = 0; i < n; i++) rt.pixels[i] = to_half(g_linear[i]);
+    synthetic_render(w, h, cam.now->made, (float)x, (float)y, g_linear, g_realDepth);
+    // A smaller picture goes to the corner; outside it is something bright.
+    for (i = 0; i < s->w * s->h * 4; i++) rt.pixels[i] = to_half(50);
+    for (i = 0; i < h; i++) for (k = 0; k < w * 4; k++) rt.pixels[i * s->w * 4 + k] = to_half(g_linear[i * w * 4 + k]);
+    for (i = h; i-- > 0; ) memmove(g_realDepth + i * s->w, g_realDepth + i * w, w * 4);
     ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)s->hdrCopy, 0, NULL, rt.pixels, s->w * 8, 0);
     ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)rt.depth, 0, NULL, g_realDepth, s->w * 4, 0);
     bind_view(cam.now->view);
@@ -736,15 +745,16 @@ static void write_picture(const char* name, const float* p)
 // One camera, one way. Returns the error in thousandths of a step of 255, or 0 for a failure.
 static int dlaa_real(int path, int way)
 {
-    static const char* const k_ini[ALL_WAYS] = { "", "", "no_motion=1", "no_jitter=1", "", "", "", "", "preset=L", "preset=M", "characters=0", "exposure=1" };
+    static const char* const k_ini[ALL_WAYS] = { "", "", "no_motion=1", "no_jitter=1", "", "", "", "", "preset=L", "preset=M", "characters=0", "exposure=1",
+        "mode=Quality", "small_scene=1", "mode=Balanced", "mode=Performance" };
     enum { W = REAL_W, H = REAL_H, N = REAL_W * REAL_H };
     scene s;
     char name[64], value[16] = "1", line[32];
     D3D11_MAPPED_SUBRESOURCE m;
     double error = 0, end, xx = 0, xy = 0, yy = 0, dx = 0, dy = 0, fine = 0, fine_ref = 0;
     float *reference = (float*)calloc(N * 4, 4), *one = (float*)malloc(N * 16), *z = (float*)malloc(N * 4), *got = (float*)malloc(N * 12);
-    int k, x, y, c, i, missing = 0;
-    if (!g_hardware || path < 1 || path > 6 || way < 0 || way >= ALL_WAYS) { printf("only with \"hardware\"\n"); return 0; }
+    int k, x, y, c, i, missing = 0, is_small = way >= QUALITY;
+    if (path < 1 || path > 6 || way < 0 || way >= ALL_WAYS || (!g_hardware && way != NONE && way != STRETCHED)) { printf("DLSS only with \"hardware\"\n"); return 0; }
     synthetic_path(path);
     g_way = way;
     g_path = path;
@@ -769,9 +779,12 @@ static int dlaa_real(int path, int way)
         rt.camera = draw_real;
         if (path >= 5) walker_open(&s);
         end = now() + 30;
-        while (now() < end && rt_state() != RT_READY && !log_has("roundtrip: off")) { shot* p = next_shot(synthetic_eye(0)); p->made = 0; cam.now = p; frame(&s, 1, NULL); }
-        if (rt_state() != RT_READY || !log_has("roundtrip: on, DLAA")) { printf("  FAIL  DLSS does not start, see the log\n"); return 0; }
-        CloseHandle(open_helper());
+        while (way != STRETCHED && now() < end && rt_state() != RT_READY && !log_has("roundtrip: off")) { shot* p = next_shot(synthetic_eye(0)); p->made = 0; cam.now = p; frame(&s, 1, NULL); }
+        // The first small view comes some frames later.
+        while (is_small && now() < end && next_shot(synthetic_eye(0))->w == W) { shot* p = next_shot(synthetic_eye(0)); p->made = 0; cam.now = p; frame(&s, 1, NULL); }
+        if (is_small && next_shot(synthetic_eye(0))->w == W) { printf("  FAIL  the scene is not drawn small, see the log\n"); return 0; }
+        if (way != STRETCHED && (rt_state() != RT_READY || log_has("copies only"))) { printf("  FAIL  DLSS does not start, see the log\n"); return 0; }
+        if (way != STRETCHED) CloseHandle(open_helper());
         cam.back = cam_last(&cam.message);
         for (k = 0; k < REAL_FRAMES; k++) {
             shot* p = next_shot(synthetic_eye(way == MOTION_REVERSED ? REAL_FRAMES - 1 - k : k));
@@ -780,7 +793,8 @@ static int dlaa_real(int path, int way)
             cam.now = p;
             frame(&s, 1, NULL);
             cam.back = cam_last(&cam.message);
-            missing += cam.back == n || cam.message.flags & DSF_DLSS5_FRAME_BYPASS || (k && cam.message.flags & DSF_DLSS5_FRAME_RESET) ||
+            if (way == STRETCHED) { missing += p->w == W; continue; }
+            missing += (p->w != W) != is_small || cam.back == n || cam.message.flags & DSF_DLSS5_FRAME_BYPASS || (k && cam.message.flags & DSF_DLSS5_FRAME_RESET) ||
                        !jitter_fits(p) || (k && has_jitter(p) != (way != NO_JITTER));
         }
         if (missing) { printf("  FAIL  %d frames did not come back as they should\n", missing); return 0; }
@@ -788,6 +802,8 @@ static int dlaa_real(int path, int way)
         if (FAILED(ID3D11DeviceContext_Map(s.ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) return 0;
         for (i = 0; i < N * 3; i++) got[i] = synthetic_tone(from_half(((const unsigned short*)((char*)m.pData + i / 3 / W * m.RowPitch))[i / 3 % W * 4 + i % 3]));
         ID3D11DeviceContext_Unmap(s.ctx, (ID3D11Resource*)rt.read, 0);
+        rt_switch(2);
+        for (k = 0; is_small && k < 8; k++) { cam.now = next_shot(synthetic_eye(0)); cam.now->made = 0; frame(&s, 1, NULL); }   // until its textures are let go
         if (path >= 5) walker_close();
         cam_close(&s);
         if (g_failed) return 0;
@@ -829,6 +845,38 @@ static int dlaa_real(int path, int way)
     return max(1, (int)(error * 1000 + 0.5));
 }
 
+// One of them in a process of its own. 0 for a failure.
+static DWORD real_process(int path, int way)
+{
+    char exe[MAX_PATH], command[2 * MAX_PATH];
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    DWORD error = 0;
+    GetModuleFileNameA(NULL, exe, MAX_PATH);
+    sprintf_s(command, sizeof command, "\"%s\" real %d %d hardware", exe, path, way);
+    fflush(stdout);
+    if (!CreateProcessA(exe, command, NULL, NULL, TRUE, 0, NULL, g_folder, &si, &pi)) return 0;
+    if (WaitForSingleObject(pi.hProcess, 60000) == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 0);
+    GetExitCodeProcess(pi.hProcess, &error);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return error < 100000 ? error : 0;
+}
+
+// Quality against DLAA and against the same small picture without DLSS.
+static int dlaa_real_quality(void)
+{
+    static const int k_order[] = { RIGHT, QUALITY, BALANCED, PERFORMANCE, STRETCHED, NONE };
+    int path, k;
+    for (path = 1; path <= 6; path++) {
+        DWORD error[ALL_WAYS] = { 0 };
+        for (k = 0; k < 6; k++) error[k_order[k]] = real_process(path, k_order[k]);
+        check("all ways ran", error[RIGHT] && error[QUALITY] && error[BALANCED] && error[PERFORMANCE] && error[STRETCHED] && error[NONE]);
+        check("Quality is closer to the reference than the stretched picture", error[QUALITY] && error[QUALITY] < error[STRETCHED]);
+    }
+    return g_failed;
+}
+
 // Each in a process of its own, one after the other: there is one card.
 static int dlaa_real_all(int first, int last)
 {
@@ -837,19 +885,9 @@ static int dlaa_real_all(int first, int last)
         DWORD error[ALL_WAYS] = { 0 };
         int ran = 1, best = 1;
         for (way = 0; way < ALL_WAYS; way++) {
-            char exe[MAX_PATH], command[2 * MAX_PATH];
-            STARTUPINFOA si = { sizeof si };
-            PROCESS_INFORMATION pi;
             if (path < 5 ? way >= WAYS : way != RIGHT && way != NONE && way != CAMERA_ONLY) continue;
-            GetModuleFileNameA(NULL, exe, MAX_PATH);
-            sprintf_s(command, sizeof command, "\"%s\" real %d %d hardware", exe, path, way);
-            fflush(stdout);
-            if (!CreateProcessA(exe, command, NULL, NULL, TRUE, 0, NULL, g_folder, &si, &pi)) return 1;
-            if (WaitForSingleObject(pi.hProcess, 60000) == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 0);
-            GetExitCodeProcess(pi.hProcess, &error[way]);
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            ran &= error[way] > 0 && error[way] < 100000;
+            error[way] = real_process(path, way);
+            ran &= error[way] > 0;
             // A still camera has no motion to get wrong. A fast one sees the points between the pixels
             // without any jitter, so there jitter is not better.
             if (way && !(path == 1 && (way == NO_MOTION || way == MOTION_REVERSED)) && !((path == 2 || path == 3) && way == NO_JITTER)) best &= error[RIGHT] < error[way];
