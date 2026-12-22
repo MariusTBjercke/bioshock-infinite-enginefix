@@ -147,7 +147,7 @@ ScreenPercentage at 100.
    is given to DLSS as its exposure scale, on top of its automatic exposure. Lower keeps more light, but moving
    pictures get a little less exact. `-` on the number pad switches between the value and 1 (DLSS's own choice).
    0.1 was chosen in the game on 2026-12-22, by eye, as closest to the picture with DLAA off, with the "modern bloom" of
-   Advanced Configurator on; the game's own bloom has not been compared yet. The price in the test scene: with
+   Advanced Configurator and with the game's own bloom, and without visible ghosting so far. The price in the test scene: with
    sideways movement 0.1 was slightly worse than no anti-aliasing (error 0.804 against 0.771). So watch for blur
    and flicker in motion, and try 0.25 if there is any.
    Numbers: [docs/validation/dlaa-game-2026-12-22.md](../docs/validation/dlaa-game-2026-12-22.md).
