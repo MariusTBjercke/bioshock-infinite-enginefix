@@ -70,7 +70,7 @@ that an endless loop at the start of the game. Why, and what is where in the exe
 
 ## Round trip
 
-With `[roundtrip] enabled=1` in the ini, every frame goes to the 64-bit helper and comes back: unchanged with
+With `[roundtrip] enabled=1` (the default) and DLSS switched on (`on=1`, off by default), every frame goes to the 64-bit helper and comes back: unchanged with
 `bypass=1`, with DLAA with `bypass=0` (next section). The first tests everything around DLSS: finding the place, the shared textures, the waiting, and what happens when
 something goes wrong.
 
@@ -121,8 +121,10 @@ result off the screen.
 
 ## DLAA in the game
 
-`[roundtrip] enabled=1` and `bypass=0`. Also copy `nvngx_dlss.dll` (`dlaa\external\ngx`, not in git) to the `dlaa`
-folder next to the helper. Turn off the game's own anti-aliasing and Advanced Configurator's SMAA and SSGI, and keep
+DLSS is **off** until the player switches it on, in the menu or with `*`; the choice is saved as `[roundtrip] on=`. While it
+is off no helper runs. It needs `nvngx_dlss.dll` in the `dlaa` folder next to the helper. Players get it with
+`install-dlss.cmd` (`dlaa/dist-files/`), which downloads it from NVIDIA's GitHub at a fixed commit after a question, and
+keeps it only when the SHA-256 and NVIDIA's signature are right. For a developer: `dlaa\external\ngx`, not in git. Turn off the game's own anti-aliasing and Advanced Configurator's SMAA and SSGI, and keep
 ScreenPercentage at 100.
 
 1. **Jitter** (`game/camera.c`). On the game thread, right after the scene renderer has been made, its copy of the
@@ -161,11 +163,16 @@ stretched; when the game does something unexpected, DLAA takes over, and the men
 (`small scene: off, ...`).
 
 **On the screen** (`game/panel.c`, `game/screen_text.c`, `[screen]` in the ini). A key that switches something shows the
-new state for three seconds. `+` on the number pad opens a small menu with the frame rate and the wait: 8 and 2 choose
-a line, 4 and 6 change it (Num Lock on). The game sees these keys too. Mode, lamps and model are saved in the ini. The
+new state for three seconds. `+` on the number pad opens a small menu with the frame rate and the wait: the
+arrow keys, or 8, 2, 4 and 6 on the number pad, choose a line and change it. The game sees these keys too. Everything is saved in the ini. The
 model "Auto" (the default) is NVIDIA's recommendation: K for DLAA, Quality and Balanced, M for Performance. Another
 mode or model starts a new session of the helper, which takes some seconds. The text is drawn into the back buffer just before
 the game's end-of-frame function, so no graphics overlay is involved, and nothing is drawn when there is no text.
+
+**Release.** NVIDIA's licence (`LICENSE.txt` in the SDK) allows its files inside an application that does more than the SDK,
+not on their own, and under terms: credit with NVIDIA's marks, terms at least as protective, a notice to NVIDIA before a
+commercial release. The helper contains NVIDIA's loader library, so the terms are for the helper too, also when the DLL
+is downloaded by the player. The helper's base, dsf-enhanced, is MIT and must be credited.
 
 **Not solved:** rigid things that move (doors, lifts, gondolas, props in a hand), leaves and water have only the
 camera's motion, so they may smear. So do the shadows of characters, and what is seen through something translucent.

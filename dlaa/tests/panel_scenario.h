@@ -24,6 +24,14 @@ static HRESULT STDMETHODCALLTYPE look_present(IDXGISwapChain* swap, UINT a, UINT
 
 static void press(int key) { ((void (__cdecl*)(int))(void*)GetProcAddress(g_plugin, "dlaa_panel_press"))(key); }
 
+static void ini_text(const char* key, char* out);
+static int saved_on(void)
+{
+    char path[MAX_PATH];
+    sprintf_s(path, MAX_PATH, "%s\\bioshock_infinite_dlaa.ini", g_folder);
+    return GetPrivateProfileIntA("roundtrip", "on", -1, path);
+}
+
 static void ini_text(const char* key, char* out)
 {
     char path[MAX_PATH];
@@ -60,13 +68,21 @@ static int rt_panel(void)
     DsfDlss5Frame last = { 0 };
     HANDLE h;
     DWORD helper;
-    char text[16], model[16];
+    char text[16], model[16], path[MAX_PATH];
     int i, in, out;
     game_build();
     rt_ini(1, 1000, 100);
+    sprintf_s(path, MAX_PATH, "%s\\bioshock_infinite_dlaa.ini", g_folder);
+    WritePrivateProfileStringA("roundtrip", "on", NULL, path);       // as in a new installation
     load_plugin();
     rt_scene(&s, W, H);
     remember(&s, &before);
+    for (i = 0; i < 30; i++) { frame(&s, 1, NULL); Sleep(10); }
+    check("off until the player switches it on: no helper", rt_state() == RT_IDLE && !log_has("helper: started") && saved_on() == -1);
+    press(VK_ADD); frame(&s, 1, NULL);
+    press(VK_RIGHT); frame(&s, 1, NULL);
+    press(VK_ADD); frame(&s, 1, NULL);
+    check("switched on in the menu, with an arrow key, and saved", saved_on() == 1);
     check("ready", rt_wait(&s, RT_READY, 15000));
     h = open_helper();
     if (h) CloseHandle(h);
@@ -105,7 +121,7 @@ static int rt_panel(void)
     if (h) CloseHandle(h);
     press(VK_NUMPAD2); frame(&s, 1, NULL);
     press(VK_NUMPAD4); frame(&s, 1, NULL);
-    check("DLAA: off from the menu", log_has("roundtrip: switched off"));
+    check("DLAA: off from the menu, and saved", log_has("roundtrip: switched off") && saved_on() == 0);
     press(VK_ADD); frame(&s, 1, NULL);
     frame(&s, 1, NULL);
     differs(&s, clean, g_look.pixels, &in, &out);

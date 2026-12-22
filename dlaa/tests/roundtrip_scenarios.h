@@ -268,8 +268,9 @@ static void rt_ini(int enabled, int timeout, int min_free)
     write_ini(1, 0, 100);
     sprintf_s(path, MAX_PATH, "%s\\bioshock_infinite_dlaa.ini", g_folder);
     if (fopen_s(&f, path, "a")) return;
-    fprintf(f, "[roundtrip]\nenabled=%d\nkey=0\ntimeout_ms=%d\nretry_seconds=1\nmin_free_mb=%d\nshader=%016llx\n", enabled, timeout, min_free, hash);
+    fprintf(f, "on=1\nbypass=1\nkey=0\ntimeout_ms=%d\nretry_seconds=1\nmin_free_mb=%d\nshader=%016llx\n", timeout, min_free, hash);   // still [roundtrip]
     fclose(f);
+    WritePrivateProfileStringA("roundtrip", "enabled", enabled ? "1" : "0", path);
 }
 
 static int rt_wait(scene* s, int state, int ms)

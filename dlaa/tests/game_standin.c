@@ -77,7 +77,7 @@ static void write_ini(int frames, int pictures, int min_free)
     FILE* f;
     sprintf_s(path, MAX_PATH, "%s\\bioshock_infinite_dlaa.ini", g_folder);
     if (fopen_s(&f, path, "w")) return;
-    fprintf(f, "[trace]\nkey=0\nframes=%d\npictures=%d\nmin_free_mb=%d\npicture_width=1280\n",
+    fprintf(f, "[trace]\nkey=0\nframes=%d\npictures=%d\nmin_free_mb=%d\npicture_width=1280\n[roundtrip]\nenabled=0\n",
             frames, pictures, min_free);
     fclose(f);
 }

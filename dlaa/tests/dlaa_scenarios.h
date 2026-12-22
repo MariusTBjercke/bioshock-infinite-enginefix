@@ -333,8 +333,9 @@ static void cam_ini(int bypass, const char* dlaa)
     FILE* f;
     rt_ini(1, 1000, 100);
     sprintf_s(path, MAX_PATH, "%s\\bioshock_infinite_dlaa.ini", g_folder);
+    WritePrivateProfileStringA("roundtrip", "bypass", bypass ? "1" : "0", path);
     if (fopen_s(&f, path, "a")) return;
-    fprintf(f, "bypass=%d\n[dlaa]\n%s\n", bypass, dlaa);
+    fprintf(f, "[dlaa]\n%s\n", dlaa);
     fclose(f);
 }
 

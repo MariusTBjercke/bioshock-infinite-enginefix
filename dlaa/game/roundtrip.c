@@ -716,9 +716,10 @@ void roundtrip_enable(void)
     InitializeCriticalSection(&g_lock);
     InitializeCriticalSection(&g_noteLock);
     g_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
-    g_on = g_enabled = g_wake != NULL;
+    g_enabled = g_wake != NULL;
+    g_on = g_enabled && g_cfg.rt_on;
     g_exposure = g_cfg.exposure;
-    logf_("roundtrip: on, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.runtime ? "DLAA" : g_cfg.small_scene ? "small scene without DLSS" : "copies only", g_cfg.rt_key,
+    logf_("roundtrip: %s, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_on ? "on" : "waits for the menu or the key", g_cfg.runtime ? "DLAA" : g_cfg.small_scene ? "small scene without DLSS" : "copies only", g_cfg.rt_key,
           g_cfg.rt_timeout_ms, g_cfg.rt_min_free_mb);
     if (g_cfg.camera)
         logf_("dlaa: mode %s, preset %s%c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X)", roundtrip_mode_name(g_cfg.mode), g_cfg.preset ? "" : "Auto, ", 'A' + model_for(g_cfg.mode) - 1,

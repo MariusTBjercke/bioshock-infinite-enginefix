@@ -15,6 +15,7 @@ typedef struct {
     int constants_draws; // [trace] constants_draws
     int min_free_mb;     // [trace] min_free_mb
     int rt_enabled;      // [roundtrip] enabled
+    int rt_on;           // at the start; the menu saves it
     int rt_key;          // [roundtrip] key
     int rt_timeout_ms;   // [roundtrip] timeout_ms
     int rt_min_free_mb;  // [roundtrip] min_free_mb

@@ -83,7 +83,7 @@ static float ini_float(const char* sec, const char* key, const char* def, float 
 static void read_dlaa(void)
 {
     char preset[8], mode[16];
-    int bypass = ini_int("roundtrip", "bypass", 1, 0, 1), copy = ini_int("dlaa", "debug_copy", 0, 0, 1), looks;
+    int bypass = ini_int("roundtrip", "bypass", 0, 0, 1), copy = ini_int("dlaa", "debug_copy", 0, 0, 1), looks;
     GetPrivateProfileStringA("dlaa", "preset", "Auto", preset, sizeof preset, g_ini);
     g_cfg.preset = !_stricmp(preset, "K") ? 11 : !_stricmp(preset, "L") ? 12 : !_stricmp(preset, "M") ? 13 : 0;
     GetPrivateProfileStringA("dlaa", "mode", "DLAA", mode, sizeof mode, g_ini);
@@ -145,7 +145,8 @@ static void attach(HINSTANCE inst)
     g_cfg.pictures_max = ini_int("trace", "pictures_max", 60, 0, 1000);
     g_cfg.constants_draws = ini_int("trace", "constants_draws", 24, 0, 1000);
     g_cfg.min_free_mb = ini_int("trace", "min_free_mb", 300, 0, 4000);
-    g_cfg.rt_enabled = ini_int("roundtrip", "enabled", 0, 0, 1);
+    g_cfg.rt_enabled = ini_int("roundtrip", "enabled", 1, 0, 1);
+    g_cfg.rt_on = ini_int("roundtrip", "on", 0, 0, 1);
     g_cfg.rt_key = ini_key("roundtrip", "key", "0x6A");
     g_cfg.rt_timeout_ms = ini_int("roundtrip", "timeout_ms", 100, 5, 1000);
     g_cfg.rt_min_free_mb = ini_int("roundtrip", "min_free_mb", 400, 0, 4000);

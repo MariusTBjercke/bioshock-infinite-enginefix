@@ -48,11 +48,18 @@ static void set_lamps(float to, int keep)
     if (keep) ini_write("dlaa", "exposure", text);
 }
 
+// By the player, so the next start is the same. When it gives up by itself, nothing is saved.
+static void set_on(int on)
+{
+    dlaa_roundtrip_switch(on);
+    ini_write("roundtrip", "on", on ? "1" : "0");
+}
+
 static void change(int by)
 {
     static const char* const k_model[] = { "Auto", "K", "L", "M" };   // 0, 11, 12, 13
     int i;
-    if (g_row == ROW_DLAA) dlaa_roundtrip_switch(!roundtrip_look().on);
+    if (g_row == ROW_DLAA) set_on(!roundtrip_look().on);
     if (g_row == ROW_MODE) {
         roundtrip_set_mode((g_cfg.mode + by + MODES) % MODES);
         ini_write("dlaa", "mode", roundtrip_mode_name(g_cfg.mode));
@@ -75,14 +82,15 @@ static void change(int by)
 static void keys(void)
 {
     int show = 0;
-    if (pressed(g_cfg.rt_key)) { dlaa_roundtrip_switch(!roundtrip_look().on); show = 1; }
+    if (pressed(g_cfg.rt_key)) { set_on(!roundtrip_look().on); show = 1; }
     if (g_cfg.runtime && pressed(g_cfg.exposure_key)) { set_lamps(roundtrip_look().exposure == 1 ? g_lamps : 1, 0); show = 1; }
     if (pressed(g_cfg.menu_key)) g_open = !g_open;
     if (g_open) {
-        if (pressed(VK_NUMPAD8)) g_row = (g_row + ROWS - 1) % ROWS;
-        if (pressed(VK_NUMPAD2)) g_row = (g_row + 1) % ROWS;
-        if (pressed(VK_NUMPAD4)) change(-1);
-        if (pressed(VK_NUMPAD6)) change(1);
+        // Without Num Lock the number pad gives the arrow keys.
+        if (pressed(VK_NUMPAD8) | pressed(VK_UP)) g_row = (g_row + ROWS - 1) % ROWS;
+        if (pressed(VK_NUMPAD2) | pressed(VK_DOWN)) g_row = (g_row + 1) % ROWS;
+        if (pressed(VK_NUMPAD4) | pressed(VK_LEFT)) change(-1);
+        if (pressed(VK_NUMPAD6) | pressed(VK_RIGHT)) change(1);
     }
     if (show) g_until = GetTickCount64() + MESSAGE_MS;
 }
@@ -128,7 +136,7 @@ static void write(text_span* s, const roundtrip_state_now* r)
     row(s, ROW_MODEL, "DLSS model", text);
     if (g_shown.ms > 0) span_printf(s, "   %.0f fps, %.1f ms a frame, slowest %.1f ms\n", 1000 / g_shown.ms, g_shown.ms, g_shown.worst);
     if (g_shown.wait > 0) span_printf(s, "   Waiting for the picture %.1f ms, DLSS itself %.1f ms\n", g_shown.wait, g_shown.helper);
-    span_printf(s, "   Number pad: 8 and 2 choose, 4 and 6 change");
+    span_printf(s, "   Arrow keys, or 8 2 4 6 on the number pad");
 }
 
 void panel_frame(ID3D11Device* device, ID3D11DeviceContext* context, IDXGISwapChain* swap)
