@@ -215,6 +215,14 @@ static void small_begins(void)
     if (!g_cfg.small_scene) texture_bias_set((float)(log((double)g_now.corner[0] / g_now.full.rect[0]) / log(2.0)) + g_cfg.texture_bias);
 }
 
+// The game uses the memory of old views again, and views it makes while this is switched off are not in
+// the list. So an entry only counts when the size in the view is the one that was written.
+static int is_this_view(const made_view* m, const char* view)
+{
+    const int* rect = (const int*)(view + VIEW_RECT + 8);
+    return m->view == view && (!m->corner[0] || (rect[0] == (int)m->corner[0] && rect[1] == (int)m->corner[1]));
+}
+
 static void matrix_bound(const char* view, const float* vp)
 {
     const made_view* same = NULL;
@@ -223,8 +231,9 @@ static void matrix_bound(const char* view, const float* vp)
     AcquireSRWLockShared(&g_lock);
     for (i = 1; i <= KEPT; i++) {   // newest first
         const made_view* m = &g_made[(g_next - (UINT)i) % KEPT];
-        if (m->view == view && !same) same = m;
-        if (m->view != view || memcmp(vp, m->bound, sizeof m->bound)) continue;
+        if (!is_this_view(m, view)) continue;
+        if (!same) same = m;
+        if (memcmp(vp, m->bound, sizeof m->bound)) continue;
         g_now = *m;
         g_have++;                   // more than one is not a frame we understand
         g_cut = *(const int*)(view + VIEW_FLAGS) & 2;

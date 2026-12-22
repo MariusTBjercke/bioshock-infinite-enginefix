@@ -366,7 +366,7 @@ static int small_quality(void)
     double seen[18][2];
     HANDLE helper;
     UINT hud;
-    int i, k, different = 0, bad = 0;
+    int i, k, n, different = 0, bad = 0;
     game_build();
     small_ini(0, "debug_copy=1\nmode=Quality");
     load_plugin();
@@ -425,6 +425,23 @@ static int small_quality(void)
     k = a->w == SMALL_W && b->w == SMALL_W && small_run(&s, e, 8, SMALL_W, SMALL_H, hud) == 0;
     check("switched off: whole all the way, and the game draws at full size", k && all_whole() && g_texture.bias == 0.25f);
     rt_switch(1);
+    check("switched on again", small_wait(&s, e, SMALL_W, SMALL_H, hud) && all_whole());
+
+    // The game makes a view where an earlier, small one was, and the key is pressed before it is drawn.
+    b = next_shot(e);
+    n = (int)(b->renderer - g_sceneRenderer);
+    k = b->w == SMALL_W;
+    rt_switch(0);
+    small_frame(&s, b);
+    for (i = 0; i < 12; i++) {
+        if ((int)(g_viewsMade % 4) == n) g_viewsMade++;     // the other addresses
+        small_frame(&s, next_shot(e));
+    }
+    while ((int)(g_viewsMade % 4) != n) g_viewsMade++;
+    a = next_shot(look_from(900, 100, 0, 0.9, 0.1, 82, W, H));
+    rt_switch(1);
+    small_frame(&s, a);
+    check("an old small view at the same address is not mistaken for this one", k && a->view == b->view && a->w == W && all_whole() && !log_has("small scene: off"));
     check("switched on again", small_wait(&s, e, SMALL_W, SMALL_H, hud) && all_whole());
 
     // Not possible: DLAA instead.
@@ -533,6 +550,8 @@ static int small_modes(void)
         GetProcessHandleCount(GetCurrentProcess(), &handles_now);
         printf("        %d changes; references on the device %lu and %lu, handles %lu and %lu, memory %+.1f MB\n", ROUNDS * 4, dev_refs, refs(s.dev), handles, handles_now, grown);
         check("all four modes in turn, saved in the ini, every frame whole", !bad && all_whole());
+        check("Auto takes the model for the mode", log_has("dlaa: DLAA with model K (auto)") && log_has("dlaa: Quality with model K (auto)") &&
+              log_has("dlaa: Balanced with model K (auto)") && log_has("dlaa: Performance with model M (auto)"));
         check("changing does not leak references, handles or memory", refs(s.dev) <= dev_refs && refs(s.ctx) == ctx_refs && handles_now <= handles + 8 && grown < 8);
     }
     // The text of the menu keeps what it draws with, so not everything can be released here.
