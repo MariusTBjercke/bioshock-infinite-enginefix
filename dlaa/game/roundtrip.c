@@ -17,6 +17,7 @@
 
 #include "roundtrip.h"
 #include "camera.h"
+#include "characters.h"
 #include "helper_client.h"
 #include "motion_pass.h"
 #include "picture_compare.h"
@@ -100,6 +101,7 @@ static void forget(const char* why)
     static int told;
     if (g_beforeAt && told < 30) { told++; logf_("roundtrip: history dropped: %s", why); }
     g_beforeAt = 0;
+    characters_forget();
 }
 
 // With the lock held.
@@ -179,6 +181,7 @@ static const char* configure(session* s)
     if (made) why = helper_ask(&s->helper, DSF_DLSS5_MSG_CONFIGURE, &c, sizeof c, DSF_DLSS5_MSG_CONFIGURE_ACK, &a, sizeof a, 15000);
     // The helper has its own handles now.
     for (i = 0; i < DSF_DLSS5_SLOT_COUNT; i++) if (c.textures[i]) CloseHandle((HANDLE)(uintptr_t)c.textures[i]);
+    if (made && g_cfg.characters && !characters_open(s->device)) roundtrip_note("the shaders for characters cannot be made, they get the camera's motion");
     if (!made) return "the shared textures or shaders cannot be made";
     if (why) return why;
     if (a.status != DSF_DLSS5_OK) {
@@ -252,6 +255,7 @@ static void close_session(session* s)
     helper_stop(&s->helper);
     g_helperPid = 0;
     motion_close(&s->pass);
+    characters_close();
     DROP(s->motion);
     for (i = 0; i < DSF_DLSS5_SLOT_COUNT; i++) DROP(s->slot[i]);
     DROP(s->in);
@@ -287,6 +291,14 @@ static void summary(void)
               part_below(&t.wait, 0.99), t.wait.worst, t.helper_gpu / t.wait.frames, timeouts, left, g_freeMb);
     if (t.wait.frames && g_cfg.camera)
         logf_("roundtrip: history dropped %u times, %u frames without a known camera", t.resets, t.lost);
+    if (g_cfg.characters) {
+        characters_count n;
+        characters_counted(&n);
+        if (n.frames && (n.seen || n.other))
+            logf_("characters: %.1f draws a frame, %.1f with motion of their own (%u new, %u unclear, %u too many in all), %.1f in shadows and other passes; "
+                  "%.2f ms of the game's thread and %.2f ms of the card a frame, %u KB", (double)n.seen / n.frames,
+                  (double)n.drawn / n.frames, n.fresh, n.unclear, n.full, (double)n.other / n.frames, n.cpu_ms / n.frames, n.gpu_ms / max(n.gpu_frames, 1), n.kb);
+    }
     if (t.on.frames) logf_("frame time: on, %u frames, median %.2f ms, 99%% below %.2f ms", t.on.frames, part_below(&t.on, 0.5), part_below(&t.on, 0.99));
     if (t.off.frames) logf_("frame time: off, %u frames, median %.2f ms, 99%% below %.2f ms", t.off.frames, part_below(&t.off, 0.5), part_below(&t.off, 0.99));
 }
@@ -415,7 +427,7 @@ static UINT draw_motion(session* s, const scene_inputs* in, const camera* now, i
     k.size[0] = (float)s->width; k.size[1] = (float)s->height;
     k.jitter[0] = now->jitter[0]; k.jitter[1] = now->jitter[1];
     stencil = stencil_view(s, in->depth_buffer);
-    motion_draw(&s->pass, s->context, s->motion, in->depth_view, stencil, &k, g_cfg.show_motion);
+    motion_draw(&s->pass, s->context, s->motion, in->depth_view, stencil, &k, now, &g_before, g_cfg.show_motion);
     DROP(stencil);
     return 0;
 }
@@ -472,6 +484,7 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
     if (now) {
         g_before = *now;
         g_beforeAt = GetTickCount64();
+        characters_keep();
         if (g_on) camera_jitter(1);
         if (dlaa_trace_state() == 2)
             logf_("trace: this frame has jitter %.4f, %.4f and %s", f.jitter[0], f.jitter[1],
@@ -635,6 +648,7 @@ void roundtrip_frame_end(void)
     time_frame();
     if (!g_cameBack) camera_jitter(0);
     g_cameBack = 0;
+    characters_frame_end();
     if (g_drain > 0) g_drain--;
     if (!g_cfg.rt_key) return;
     // The lowest bit is a press since the last look, also when the key is up again. The first one may be old.

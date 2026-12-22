@@ -135,10 +135,18 @@ ScreenPercentage at 100.
 3. **Motion vectors** (`game/motion.hlsl`) from depth and the matrices of this picture and the last one that came
    back. The weapon (stencil `0x80`) gets none, because it follows the camera. This pass changes the context's state
    and puts it back.
-4. **The history is dropped** for the first picture, after a pause of 0.3 s, on the game's own camera cut flag, on another
+4. **Characters** (`game/characters.c`, `characters=1`). After each of the game's own draws of a character its bones and
+   matrix are copied from the renderer's memory; nothing is drawn or changed there. At the insert point all of them are
+   drawn over the camera's vectors in one go, with the bones of this picture and of the last one that came back. A pixel
+   counts only when its depth is the one in the finished picture, so the order of the game's passes does not matter.
+   The same character is the nearest one with the same mesh buffers and index range, at most 100 units away and clearly
+   nearer than the next. New, unclear, instanced, unknown shader or any error: the camera's motion.
+5. **The history is dropped** for the first picture, after a pause of 0.3 s, on the game's own camera cut flag, on another
    view, and on a jump of 1500 units, 60 degrees, or 15 degrees in the field of view. The log says why, 30 times at most.
 
-**Not solved:** people, animated and moving objects have only the camera's motion, so they may smear. Advanced
+**Not solved:** rigid things that move (doors, lifts, gondolas, props in a hand), leaves and water have only the
+camera's motion, so they may smear. So do the shadows of characters, and what is seen through something translucent.
+What rigid things need: [docs/dlaa-frame.md](../docs/dlaa-frame.md), section 8. Advanced
 Configurator's ambient occlusion does not know the jitter and may shimmer. How the shadow cascades are fitted with
 jitter has not been seen.
 
@@ -147,7 +155,7 @@ jitter has not been seen.
 | Setting | What it should look like |
 |---|---|
 | `debug_jitter_x=40`, `debug_jitter_y=-25` (with `bypass=1`) | Everything in the world and the weapon is 40 pixels to the right and 25 up, light, shadows and decals with it. HUD and crosshair stay. |
-| `debug_motion=1` (with `bypass=1`) | Even grey when still. Turning right makes everything more red, looking down more green. The weapon stays grey. |
+| `debug_motion=1` (with `bypass=1`) | Even grey when still. Turning right makes everything more red, looking down more green. The weapon stays grey. People who move have another colour than what is behind them; compare with `characters=0`. |
 | `debug_copy=1` (with `bypass=0`) | The normal picture, shaking by less than a pixel |
 | all 0 (with `bypass=0`) | DLAA |
 
@@ -178,8 +186,12 @@ powershell -ExecutionPolicy Bypass -File dlaa\build-game.ps1 -Dlaa
 
 The `dlaa` scenarios check the jittered matrices, every motion vector against the true one (turning, walking,
 aiming), frames in the right order when the game thread is ahead, resets, the key, and state. The helper only copies there.
+The `dlaa-characters` ones draw skinned meshes as the game does, in front of a moving camera, and compare every vector:
+error 0.002 pixels at most in 102,000 pixels, leaving out edges and places where two surfaces cross. Also: a new
+one, a jump, away for a frame, two of a kind side by side, shadows, instances, other shaders, too few bones, unreadable
+memory, off and on, state and references.
 
-`-Dlaa` (four minutes, RTX card, needs `dlaa\external\ngx\nvngx_dlss.dll`) runs DLSS itself on a small ray-traced street
+`-Dlaa` (five minutes, RTX card, needs `dlaa\external\ngx\nvngx_dlss.dll`) runs DLSS itself on a small ray-traced street
 and compares the 64th picture with 64 samples a pixel. Faults are made on purpose, so that the numbers show what
 one would look like. Mean error in steps of 255, preset K, 960x540, 2026-12-22:
 
@@ -197,6 +209,17 @@ one would look like. Mean error in steps of 255, preset K, 960x540, 2026-12-22:
 Preset L gives 0.602 and M 0.689 on the still camera. On a fast camera jitter does not help: probably because the movement
 itself already shows the points between the pixels. `real 2 hardware` runs one camera; pictures are left in
 `dlaa\build\game-test\real-*.bmp`.
+
+Two more runs have somebody who walks by, two boxes with a bone each, with a still camera (`real 5`) and one that goes
+sideways (`real 6`). Error on the walker, and in the 24 pixels behind:
+
+| | Still camera | Sideways |
+|---|---|---|
+| **DLAA, characters with their own motion** | **4.54**, 3.47 | **3.54**, 1.45 |
+| `characters=0` | 11.97, 4.67 | 6.72, 2.16 |
+| No anti-aliasing | 6.72, 5.88 | 5.74, 1.93 |
+
+So with the camera's motion a walking person looks worse than without any anti-aliasing.
 
 The motion pass was also run outside the game on trace `02-02-17` (frame 1 moved to frame 2 by its vectors): mean
 difference of the pictures 0.048 before and 0.018 after, 0.057 with reversed vectors, and worse with a shift of one pixel in any direction.

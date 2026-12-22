@@ -179,6 +179,10 @@ static void __fastcall set_view(void* r, void* edx, const char* view, const floa
 void camera_jitter(int on) { g_jitter = on; }
 int camera_seen(void) { return g_have != 0; }
 
+const float* camera_bound(void) { return g_now.bound; }
+const float* camera_shift(void) { return g_now.c.shift; }
+int camera_is_bound(const float* vp) { return g_have == 1 && !memcmp(vp, g_now.bound, sizeof g_now.bound); }
+
 int camera_current(camera* out, int* cut)
 {
     if (g_have != 1) return 0;

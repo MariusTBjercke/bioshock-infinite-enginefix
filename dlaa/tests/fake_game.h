@@ -17,7 +17,12 @@
 
 static unsigned char g_space[GAME_IMAGE];     // makes the image large enough
 
-typedef struct { void** table; char unknown[0x44]; ID3D11Device* device; ID3D11DeviceContext* context; } game_renderer;
+// Constants of the vertex shader: the game writes to "data", and the next draw gives it to Direct3D.
+typedef struct { char unknown[0x2C]; UINT size, dirty; void* data; char more[0x10]; ID3D11Buffer* buffer; } game_constants;
+typedef struct {
+    void** table; char unknown[0x44]; ID3D11Device* device; ID3D11DeviceContext* context;
+    char unknown2[0x78]; UINT instances; char unknown3[0x30C]; game_constants** constants;
+} game_renderer;
 typedef struct { void* owner; HWND window; UINT width, height; int fullscreen, ok; IDXGISwapChain* swap; } game_viewport;
 typedef struct { const void* data; int size, capacity; } game_bytes;
 typedef struct { D3D11_INPUT_ELEMENT_DESC element[16]; UINT count; } game_declaration;
@@ -91,15 +96,30 @@ static void __fastcall game_set_state(game_renderer* r, void* edx, void* state)
     ID3D11DeviceContext_PSSetShader(r->context, o->ps, NULL, 0);
 }
 
-// Both draw a triangle over everything. The arguments come through or the stack is wrong.
+static void game_commit(game_renderer* r)
+{
+    UINT i;
+    for (i = 0; r->constants && i < 6; i++) {
+        game_constants* c = r->constants[i];
+        if (!c || !c->dirty) continue;
+        c->dirty = 0;
+        ID3D11DeviceContext_UpdateSubresource(r->context, (ID3D11Resource*)c->buffer, 0, NULL, c->data, 0, 0);
+        ID3D11DeviceContext_VSSetConstantBuffers(r->context, i, 1, &c->buffer);
+    }
+}
+
+// Both draw a triangle over everything, or a mesh when they get a number of triangles (g) of type 0
+// (b). The arguments come through or the stack is wrong.
 static void (*g_atDraw)(void);       // sees the context as the game's own function does
 static UINT g_drawArguments;
 static void __fastcall game_draw(game_renderer* r, void* edx, UINT a, UINT b, UINT c, UINT d, UINT e, UINT f, UINT g, UINT h, UINT i)
 {
     (void)edx;
     g_drawArguments = a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 + h * 10000000 + i * 100000000;
+    game_commit(r);
     if (g_atDraw) g_atDraw();
-    ID3D11DeviceContext_Draw(r->context, 3, 0);
+    if (g && !b) ID3D11DeviceContext_DrawIndexed(r->context, g * 3, f, (int)c);
+    else ID3D11DeviceContext_Draw(r->context, 3, 0);
 }
 static void __fastcall game_draw_up(game_renderer* r, void* edx, UINT a, UINT b, UINT c, UINT d, UINT e, UINT f, UINT g, UINT h)
 {
@@ -172,6 +192,8 @@ static void game_build(void)
         ExitProcess(1);
     }
     C_ASSERT(offsetof(game_renderer, context) == 0x4C && offsetof(game_viewport, swap) == 0x18);
+    C_ASSERT(offsetof(game_renderer, instances) == 0xC8 && offsetof(game_renderer, constants) == 0x3D8);
+    C_ASSERT(offsetof(game_constants, size) == 0x2C && offsetof(game_constants, data) == 0x34);
     C_ASSERT(offsetof(game_state, layout) == 0x34 && offsetof(game_declaration, count) == 0x1C0);
     VirtualProtect(nt, sizeof *nt, PAGE_READWRITE, &old);
     nt->FileHeader.TimeDateStamp = GAME_STAMP;
@@ -192,6 +214,11 @@ static void game_build(void)
     game_function(0x1AC, 0x652620, "\x55\x8B\xEC\x83\xE4\xF0\x81\xEC\xD8\0\0\0\x8B\xE5\x5D", 15, (void*)game_set_view);
     game_code(0x4951C0, "\x53\x8B\xDC\x83\xEC\x08\x83\xE4\xF0\x8B\xE3\x5B", 12, (void*)game_make_scene_renderer);
     game_scene_call();
+    // Pieces of the two functions that use the constants. The stand-in never runs these.
+    memcpy(game_at(0x6438E0), "\x8B\x86\xD8\x03\0\0\x8B\x1C", 8);
+    memcpy(game_at(0x643859), "\x8B\x4E\x2C\x8B\x56\x44\xD1\xE9", 8);
+    memcpy(game_at(0x643894), "\x51\xFF\x76\x34\x8B\x3A\x6A\0", 8);
+    memcpy(game_at(0x64727C), "\x8B\x95\xC8\0\0\0\x8B\x08", 8);
     // Read-only, like the game's.
     VirtualProtect(game_at(TABLE_RVA), 0x340, PAGE_READONLY, &old);
     g_renderer.table = game_slot_at(0);

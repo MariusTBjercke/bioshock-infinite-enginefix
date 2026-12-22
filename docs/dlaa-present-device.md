@@ -93,6 +93,25 @@ Hooked with `bypass=0` or a debug setting of `[dlaa]`, all or none, after the bu
   a scene), `0x4AB93D` and `0x3E7797` (captures), are left alone, so captures get no jitter. Shadows do not come this way.
 - The slot tells which view the drawing thread uses. It passes everything on.
 
+## Constants: where the bones are read
+
+`[dlaa] characters=1` reads the renderer's own copy of the constants after a draw. Nothing is hooked for it. The code
+below is compared first; when it differs, characters keep the camera's motion.
+
+| RVA | Code | Tells |
+|---|---|---|
+| `0x6438E0` | `8B 86 D8 03 00 00 8B 1C` | Renderer `+0x3D8`: list of six constant buffer objects of the vertex shader |
+| `0x643859` | `8B 4E 2C 8B 56 44 D1 E9` | Object `+0x2C`: size in bytes |
+| `0x643894` | `51 FF 76 34 8B 3A 6A 00` | Object `+0x34`: the memory given to `UpdateSubresource` |
+| `0x64727C` | `8B 95 C8 00 00 00 8B 08` | Renderer `+0xC8`: number of instances |
+
+- `0x6438D0` runs at the start of both draw functions and hands over what has changed (`0x643830`). It does not clear
+  the memory, so after the draw it holds what was drawn with.
+- Slot 0 has `LocalToWorld` at 0 and the two mesh constants, slot 1 the view's matrix, slot 3 the bones. The first 64
+  bytes of slot 1 have to be the matrix the game set for the view: that leaves out shadow maps, and is a check
+  of these offsets in every draw.
+- Draw indexed takes: index buffer, type (0: triangles), base vertex, lowest index, vertices, start, triangles.
+
 ## Why not the context
 
 The other way would have been our own function table on the context in every frame. It costs something at every draw

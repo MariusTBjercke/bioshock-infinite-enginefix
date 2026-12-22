@@ -1,4 +1,5 @@
 #include "motion_pass.h"
+#include "characters.h"
 #include <string.h>
 // Made from motion.hlsl by build-game.ps1
 #include "motion_corner.h"
@@ -50,7 +51,9 @@ typedef struct {
     ID3D11DomainShader* ds;
     ID3D11GeometryShader* gs;
     ID3D11PixelShader* ps;
-    ID3D11Buffer* constants;
+    ID3D11Buffer *constants, *vs_constants, *stream[4], *indices;
+    UINT stride[4], offset[4], index_offset;
+    DXGI_FORMAT index_format;
     ID3D11ShaderResourceView* view[2];
     ID3D11RenderTargetView* target[TARGETS];
     ID3D11DepthStencilView* depth_target;
@@ -73,6 +76,9 @@ static void save(ID3D11DeviceContext* c, saved* s)
     ID3D11DeviceContext_GSGetShader(c, &s->gs, NULL, NULL);
     ID3D11DeviceContext_PSGetShader(c, &s->ps, NULL, NULL);
     ID3D11DeviceContext_PSGetConstantBuffers(c, 0, 1, &s->constants);
+    ID3D11DeviceContext_VSGetConstantBuffers(c, 0, 1, &s->vs_constants);
+    ID3D11DeviceContext_IAGetVertexBuffers(c, 0, 4, s->stream, s->stride, s->offset);
+    ID3D11DeviceContext_IAGetIndexBuffer(c, &s->indices, &s->index_format, &s->index_offset);
     ID3D11DeviceContext_PSGetShaderResources(c, 0, 2, s->view);
     ID3D11DeviceContext_OMGetRenderTargets(c, TARGETS, s->target, &s->depth_target);
     ID3D11DeviceContext_OMGetBlendState(c, &s->blend, s->factor, &s->mask);
@@ -99,17 +105,22 @@ static void restore(ID3D11DeviceContext* c, saved* s)
     ID3D11DeviceContext_GSSetShader(c, s->gs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(c, s->ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &s->constants);
+    ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &s->vs_constants);
+    ID3D11DeviceContext_IASetVertexBuffers(c, 0, 4, s->stream, s->stride, s->offset);
+    ID3D11DeviceContext_IASetIndexBuffer(c, s->indices, s->index_format, s->index_offset);
     ID3D11DeviceContext_OMSetBlendState(c, s->blend, s->factor, s->mask);
     ID3D11DeviceContext_OMSetDepthStencilState(c, s->depth, s->ref);
     ID3D11DeviceContext_RSSetState(c, s->raster);
     ID3D11DeviceContext_RSSetViewports(c, s->viewports, s->viewport);
     DROP(s->layout); DROP(s->vs); DROP(s->hs); DROP(s->ds); DROP(s->gs); DROP(s->ps); DROP(s->constants);
+    DROP(s->vs_constants); DROP(s->indices);
+    for (i = 0; i < 4; i++) DROP(s->stream[i]);
     DROP(s->view[0]); DROP(s->view[1]); DROP(s->depth_target); DROP(s->blend); DROP(s->depth); DROP(s->raster);
     for (i = 0; i < TARGETS; i++) DROP(s->target[i]);
 }
 
 void motion_draw(motion_pass* m, ID3D11DeviceContext* c, ID3D11RenderTargetView* to, ID3D11ShaderResourceView* depth,
-                 ID3D11ShaderResourceView* stencil, motion_constants* k, int picture)
+                 ID3D11ShaderResourceView* stencil, motion_constants* k, const camera* now, const camera* before, int picture)
 {
     static const float one[4] = { 1, 1, 1, 1 };
     saved s;
@@ -136,6 +147,7 @@ void motion_draw(motion_pass* m, ID3D11DeviceContext* c, ID3D11RenderTargetView*
         ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &m->constants);
         ID3D11DeviceContext_PSSetShaderResources(c, 0, 2, view);
         ID3D11DeviceContext_Draw(c, 3, 0);
+        characters_draw(c, now, before, stencil != NULL, picture);
     }
     __finally { restore(c, &s); }
 }

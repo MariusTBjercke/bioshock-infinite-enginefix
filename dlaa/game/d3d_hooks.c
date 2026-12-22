@@ -29,6 +29,7 @@
 
 #include "d3d_hooks.h"
 #include "camera.h"
+#include "characters.h"
 #include "game_build.h"
 #include "insert_point.h"
 #include "roundtrip.h"
@@ -209,5 +210,6 @@ void d3d_hooks_install(void)
     shaders_init();
     if (!game_slots_patch(k_slots, sizeof k_slots / sizeof k_slots[0])) return;
     if (!g_cfg.rt_enabled || (g_cfg.camera && !camera_install())) return;
+    if (g_cfg.characters && !characters_install()) g_cfg.characters = 0;   // the rest works without
     if (insert_point_install()) roundtrip_enable();
 }

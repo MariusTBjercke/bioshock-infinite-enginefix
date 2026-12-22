@@ -38,7 +38,7 @@ Camera CameraAt(int frame) {
   c.position = {1.2f * std::sin(t * 0.07f), 1.4f, -20.0f + t * 0.35f};
   c.yaw = 0.12f * std::sin(t * 0.05f);
   if (gPath) {
-    c.position = {gPath == 3 ? -2.0f + t * 0.06f : 0.0f, 1.4f, -12.0f};
+    c.position = {gPath == 3 || gPath == 6 ? -2.0f + t * 0.06f : 0.0f, 1.4f, -12.0f};
     c.yaw = gPath == 2 ? -0.3f + t * 0.01f : gPath == 4 ? 0.05f + t * 0.0004f : 0.05f;
   }
   c.forward = {std::sin(c.yaw), -0.04f, std::cos(c.yaw)};
@@ -53,6 +53,7 @@ struct Box {
   V3 lo, hi;
   V3 color;
   bool windows;
+  bool walker = false;
 };
 struct Sphere {
   V3 center;
@@ -90,6 +91,9 @@ const Scene& GetScene() {
   }();
   return scene;
 }
+
+// The two boxes that move, for the frame that is drawn.
+std::vector<Box> gWalker;
 
 struct Hit {
   float t = 1e30f;
@@ -145,7 +149,8 @@ Hit Trace(V3 o, V3 d) {
       hit.kind = 0;
     }
   }
-  for (const Box& b : scene.boxes) {
+  for (size_t i = 0; i < scene.boxes.size() + gWalker.size(); ++i) {
+    const Box& b = i < scene.boxes.size() ? scene.boxes[i] : gWalker[i - scene.boxes.size()];
     float t;
     V3 n;
     if (IntersectBox(b, o, d, &t, &n) && t > 1e-4f && t < hit.t) {
@@ -161,6 +166,10 @@ Hit Trace(V3 o, V3 d) {
           albedo = {0.10f, 0.13f, 0.17f};
           hit.gloss = 0.8f;
         }
+      }
+      if (b.walker) {  // a pattern that goes with it
+        const V3 u = p - b.lo;
+        if (std::fmod(u.y + 0.02f, 0.16f) < 0.05f || std::fmod(u.x + u.z + 0.02f, 0.11f) < 0.03f) albedo = {0.9f, 0.88f, 0.8f};
       }
       hit.albedo = albedo;
     }
@@ -247,6 +256,14 @@ bool Project(const Camera& c, V3 p, uint32_t width, uint32_t height, float* px, 
 
 void SetPath(int path) { gPath = path; }
 
+void WalkerAt(int frame, float corners[12]) {
+  const float t = static_cast<float>(frame);
+  const float x = -1.3f + 0.03f * t;
+  const float y = 0.95f + 0.25f * std::sin(t * 0.2f);
+  const float c[12] = {x, 0.1f, -7.0f, x + 0.5f, 1.9f, -6.6f, x + 0.55f, y, -7.1f, x + 0.75f, y + 0.6f, -6.9f};
+  std::copy(c, c + 12, corners);
+}
+
 View ViewAt(int frame) {
   const Camera c = CameraAt(frame);
   return {{c.position.x, c.position.y, c.position.z}, {c.right.x, c.right.y, c.right.z}, {c.up.x, c.up.y, c.up.z},
@@ -276,6 +293,13 @@ void Render(uint32_t width, uint32_t height, int frame, float jitterX, float jit
   out->depth.assign(static_cast<size_t>(width) * height, 1.0f);
   out->motion.assign(static_cast<size_t>(width) * height * 2, 0.0f);
   out->linear.assign(static_cast<size_t>(width) * height * 4, 1.0f);
+  gWalker.clear();
+  if (gPath >= 5) {
+    float c[12];
+    WalkerAt(frame, c);
+    gWalker.push_back({{c[0], c[1], c[2]}, {c[3], c[4], c[5]}, {0.25f, 0.18f, 0.45f}, false, true});
+    gWalker.push_back({{c[6], c[7], c[8]}, {c[9], c[10], c[11]}, {0.55f, 0.20f, 0.15f}, false, true});
+  }
   const Camera cur = CameraAt(frame);
   const Camera prev = CameraAt(frame - 1);
   const float aspect = static_cast<float>(width) / static_cast<float>(height);

@@ -5,11 +5,15 @@
 #include "plugin.h"
 #include <d3d11.h>
 
+// What characters.c has to know of a vertex shader for characters (skin_shader.c).
+typedef struct { USHORT bones, origin, extension; } shader_skin;   // bones 0: it is not one; offsets in slot 0
+
 typedef struct {
     uint64_t hash;       // FNV-1a 64 of the bytecode, the same in every session
     LONGLONG offset;     // in the temporary file, -1 when it was not kept
     UINT size;
     char stage;          // 'v', 'g', 'p' or 'c'
+    shader_skin skin;
 } shader_record;
 
 typedef struct { char name[14]; UCHAR index, slot, instanced; UINT format, offset; } layout_element;
@@ -26,6 +30,8 @@ uint64_t shaders_hash(void* object);                  // 0 when it is not known
 int shaders_get(int record, shader_record* out);
 int shaders_read(int record, void* out);              // record.size bytes
 int shaders_count(void);
+void shaders_skin(void* object, shader_skin* out);
+void skin_shader_read(const void* code, UINT size, shader_skin* out);
 
 void layouts_add(void* object, const D3D11_INPUT_ELEMENT_DESC* e, UINT n);
 int layouts_find(void* object);                       // record number or -1

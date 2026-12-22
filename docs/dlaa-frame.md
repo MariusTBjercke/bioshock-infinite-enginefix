@@ -280,7 +280,7 @@ So `LocalToWorld` alone is not enough for people; the bones are needed.
 
 1. **Weapon, first picture:** zero motion where stencil is `0x80`. It follows the camera, so camera motion would
    be wrong by the whole turn (21 pixels or more in A). Zero leaves the sway of 0.5 to 2 pixels.
-2. **Skinned draws:** draw them again with the bones of the last frame, right after the game's own draw in the
+2. **Skinned draws:** *built another way, see below.* The first idea: draw them again with the bones of the last frame, right after the game's own draw in the
    base pass. The vertex buffers, index buffer and current constants are bound then; put our shaders and an
    RG16F target in, test against the finished depth without writing, and put the state back. All 31 skinned
    vertex shaders found in depth-writing passes have the same `POSITION`, `BLENDINDICES` and `BLENDWEIGHT`, use
@@ -289,6 +289,23 @@ So `LocalToWorld` alone is not enough for people; the bones are needed.
    differ in the last bits, so allow a small bias.
    Cost: 2 to 52 extra draws, at most 860,000 indices, and a copy of 3.4 KB of bones per draw.
 3. **Rigid moved draws:** the same with `LocalToWorld` only. Can wait: 0 to 10 draws, mostly under 1 pixel.
+
+**What was built** (`dlaa/game/characters.c`): the bones are only copied at the game's draw, and all characters are drawn
+at the insert point, after the camera's vectors. The camera pass fills the whole target, so drawing earlier would need
+a second one; the depth is finished by then; and no state is changed in the middle of the base pass. A pixel counts
+only when its depth is the finished one, within a tenth of a pixel of slope plus 0.000002.
+
+- **Shaders** are recognised by their bytecode (`skin_shader.c`). All 173 skinned base pass draws of the six traces are
+  recognised. Five other skinned shaders are not, and are used in shadow maps only.
+- **Pairing** in the traces: 51 of 52 in D have the same mesh in the frame before. The bodies had moved 44 units at
+  most, and the next one of the same mesh was at least 6.7 times as far away. Limit 100 units, and a factor of 3 from both sides.
+- **The boys in D**, pixels of their bodies, mean difference of the pictures: camera 0.085; the bone that fits best in
+  each block of 6 by 6 pixels 0.021. With the same choice among wrong motions (reversed or turned by a quarter) 0.040 to 0.067. The
+  meshes are not in the trace, so which bone moves which pixel, and the plugin's own vectors, could not be compared.
+
+**Rigid things that move** need the same with `LocalToWorld` alone, but: all 85 to 350 base pass draws have to be
+recorded to find the few that moved, their vertex layouts and position formats vary, some are instanced, and identical ones
+are common. Capture a door, a lift and a gondola first.
 
 Stream output of positions is not needed: it would save the bones but costs a buffer per object and as many draws.
 

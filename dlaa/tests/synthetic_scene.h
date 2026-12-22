@@ -37,8 +37,11 @@ struct View {
 View ViewAt(int frame);
 
 // Another way through the scene, at an even speed: 0 the usual one, 1 still, 2 turning, 3 sideways,
-// 4 turning by a fifth of a pixel in each frame.
+// 4 turning by a fifth of a pixel in each frame; 5 still and 6 sideways, with somebody walking by.
 void SetPath(int path);
+
+// The two boxes of the one who walks by, body and arm: lowest and highest corner of each.
+void WalkerAt(int frame, float corners[12]);
 
 // Halton (2, 3) sample minus 0.5, the jitter sequence Remix and the DLSS samples use.
 void HaltonJitter(int index, float* x, float* y);

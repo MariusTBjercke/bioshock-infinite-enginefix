@@ -108,6 +108,8 @@ void shaders_add(void* object, char stage, const void* code, SIZE_T size)
             s->size = (UINT)size;
             s->stage = stage;
             s->offset = -1;
+            memset(&s->skin, 0, sizeof s->skin);
+            if (stage == 'v') skin_shader_read(code, (UINT)size, &s->skin);
             at.Offset = (DWORD)g_fileSize;
             at.OffsetHigh = (DWORD)(g_fileSize >> 32);
             if (g_file != INVALID_HANDLE_VALUE && WriteFile(g_file, code, (DWORD)size, &done, &at) && done == size) {
@@ -140,6 +142,16 @@ uint64_t shaders_hash(void* object)
     hash = r >= 0 ? g_records[r].hash : 0;
     ReleaseSRWLockShared(&g_lock);
     return hash;
+}
+
+void shaders_skin(void* object, shader_skin* out)
+{
+    int r;
+    memset(out, 0, sizeof *out);
+    AcquireSRWLockShared(&g_lock);
+    r = map_find(&g_shaderMap, object);
+    if (r >= 0) *out = g_records[r].skin;
+    ReleaseSRWLockShared(&g_lock);
 }
 
 int shaders_get(int record, shader_record* out)

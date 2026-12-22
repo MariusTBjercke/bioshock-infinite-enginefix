@@ -10,6 +10,7 @@ void synthetic_render(unsigned w, unsigned h, int frame, float jx, float jy, flo
 float synthetic_tone(float linear);
 void synthetic_jitter(int i, float* x, float* y);
 void synthetic_path(int path);
+void synthetic_walker(int frame, float corners[12]);
 
 // ---- matrices, row vectors ----------------------------------------------
 
@@ -193,6 +194,7 @@ static struct {
     ID3D11Texture2D* read;
     float* depth;
     ID3D11DepthStencilState* mark;
+    int (*truth)(UINT x, UINT y, double* want);   // characters.h: another motion, or 0 to leave the pixel out
 } cam;
 #define WEAPON(x, y, s) ((x) >= (s)->w * 3 / 4 && (y) >= (s)->h * 3 / 4)
 
@@ -290,6 +292,7 @@ static void check_motion(scene* s)
                 for (i = 0; i < 3; i++) rel[i] += cam.now->e.at[i] - cam.before->e.at[i];
                 if (on_screen(rel, then, s->w, s->h, &px, &py)) { want[0] = max(-16000, min(16000, px - sx)); want[1] = max(-16000, min(16000, py - sy)); }
             }
+            if (cam.truth && !cam.truth(x, y, want)) continue;
             size = max(fabs(want[0]), fabs(want[1]));
             cam.largest = max(cam.largest, size);
             // One step of a 16-bit number of this size.
@@ -666,15 +669,18 @@ static int dlaa_bytes(void)
 
 // The right way, no anti-aliasing at all, parts left out, and faults: the numbers have to show them.
 enum { RIGHT, NONE, NO_MOTION, NO_JITTER, JITTER_REVERSED, JITTER_LATE, MOTION_REVERSED, JITTER_FLIPPED, WAYS,
-       PRESET_L = WAYS, PRESET_M, ALL_WAYS };   // the last two only when asked for: real 1 8 hardware
+       PRESET_L = WAYS, PRESET_M, CAMERA_ONLY, ALL_WAYS };   // the last ones only when asked for: real 1 8 hardware
 static const char* const k_ways[ALL_WAYS] = { "DLAA", "no anti-aliasing", "without motion vectors", "without jitter",
     "fault: jitter reversed", "fault: jitter of the frame before", "fault: motion reversed", "fault: jitter upside down",
-    "DLAA, preset L", "DLAA, preset M" };
-static const char* const k_paths[] = { "", "still", "turning", "sideways", "slow turn" };
+    "DLAA, preset L", "DLAA, preset M", "characters with the camera's motion" };
+static const char* const k_paths[] = { "", "still", "turning", "sideways", "slow turn", "someone walks by", "the same, moving" };
+static void walker_open(scene* s);                // character_scenarios.h
+static void walker_draw(scene* s);
+static void walker_close(void);
 enum { REAL_W = 960, REAL_H = 540, REAL_FRAMES = 64, REAL_SAMPLES = 64 };
 
 static float *g_linear, *g_realDepth;
-static int g_way;
+static int g_way, g_path;
 static double g_late[2];
 static void draw_real(scene* s)
 {
@@ -691,6 +697,7 @@ static void draw_real(scene* s)
     ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)rt.depth, 0, NULL, g_realDepth, s->w * 4, 0);
     bind_view(cam.now->view);
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &s->hdr, s->dsv);
+    if (g_path >= 5) walker_draw(s);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&rt.other + 8);
     GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 }
@@ -725,7 +732,7 @@ static void write_picture(const char* name, const float* p)
 // One camera, one way. Returns the error in thousandths of a step of 255, or 0 for a failure.
 static int dlaa_real(int path, int way)
 {
-    static const char* const k_ini[ALL_WAYS] = { "", "", "no_motion=1", "no_jitter=1", "", "", "", "", "preset=L", "preset=M" };
+    static const char* const k_ini[ALL_WAYS] = { "", "", "no_motion=1", "no_jitter=1", "", "", "", "", "preset=L", "preset=M", "characters=0" };
     enum { W = REAL_W, H = REAL_H, N = REAL_W * REAL_H };
     scene s;
     char name[64];
@@ -733,9 +740,10 @@ static int dlaa_real(int path, int way)
     double error = 0, end, xx = 0, xy = 0, yy = 0, dx = 0, dy = 0, fine = 0, fine_ref = 0;
     float *reference = (float*)calloc(N * 4, 4), *one = (float*)malloc(N * 16), *z = (float*)malloc(N * 4), *got = (float*)malloc(N * 12);
     int k, x, y, c, i, missing = 0;
-    if (!g_hardware || path < 1 || path > 4 || way < 0 || way >= ALL_WAYS) { printf("only with \"hardware\"\n"); return 0; }
+    if (!g_hardware || path < 1 || path > 6 || way < 0 || way >= ALL_WAYS) { printf("only with \"hardware\"\n"); return 0; }
     synthetic_path(path);
     g_way = way;
+    g_path = path;
     for (k = 0; k < REAL_SAMPLES; k++) {
         float jx, jy;
         synthetic_jitter(k, &jx, &jy);
@@ -753,6 +761,7 @@ static int dlaa_real(int path, int way)
         load_plugin();
         cam_scene(&s, W, H);
         rt.camera = draw_real;
+        if (path >= 5) walker_open(&s);
         end = now() + 30;
         while (now() < end && rt_state() != RT_READY && !log_has("roundtrip: off")) { shot* p = next_shot(synthetic_eye(0)); p->made = 0; cam.now = p; frame(&s, 1, NULL); }
         if (rt_state() != RT_READY || !log_has("roundtrip: on, DLAA")) { printf("  FAIL  DLSS does not start, see the log\n"); return 0; }
@@ -773,6 +782,7 @@ static int dlaa_real(int path, int way)
         if (FAILED(ID3D11DeviceContext_Map(s.ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) return 0;
         for (i = 0; i < N * 3; i++) got[i] = synthetic_tone(from_half(((const unsigned short*)((char*)m.pData + i / 3 / W * m.RowPitch))[i / 3 % W * 4 + i % 3]));
         ID3D11DeviceContext_Unmap(s.ctx, (ID3D11Resource*)rt.read, 0);
+        if (path >= 5) walker_close();
         cam_close(&s);
         if (g_failed) return 0;
     }
@@ -788,9 +798,27 @@ static int dlaa_real(int path, int way)
     end = xx * yy - xy * xy;
     printf("        %-9s %-34s error %6.3f   beside by %+.3f, %+.3f pixels   detail %3.0f%%\n", k_paths[path], k_ways[way], error,
            (dx * yy - dy * xy) / end, (dy * xx - dx * xy) / end, 100 * fine / fine_ref);
-    sprintf_s(name, sizeof name, "real-%s-%d", k_paths[path], way);
+    if (path >= 5) {         // on the walker, and where the walker has just been
+        double on = 0, near_it = 0;
+        int n_on = 0, n_near = 0;
+        float* empty = (float*)malloc(N * 4);
+        synthetic_render(W, H, REAL_FRAMES - 1, 0, 0, reference, z);
+        synthetic_path(path == 5 ? 1 : 3);
+        synthetic_render(W, H, REAL_FRAMES - 1, 0, 0, reference, empty);
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            double d = 0;
+            int beside = 0;
+            for (c = 0; c < 3; c++) d += fabs(AT(got, x, y) - AT(one, x, y)) * 255 / 3;
+            for (k = 1; k <= 24 && x + k < W; k++) beside |= z[y * W + x + k] < empty[y * W + x + k];
+            if (z[y * W + x] < empty[y * W + x]) { on += d; n_on++; }
+            else if (beside) { near_it += d; n_near++; }
+        }
+        printf("        %48s on the walker %6.3f (%d pixels), behind %6.3f\n", "", on / n_on, n_on, near_it / n_near);
+        error = on / n_on;
+    }
+    sprintf_s(name, sizeof name, "real-%d-%d", path, way);
     write_picture(name, got);
-    sprintf_s(name, sizeof name, "real-%s-reference", k_paths[path]);
+    sprintf_s(name, sizeof name, "real-%d-reference", path);
     write_picture(name, one);
     return max(1, (int)(error * 1000 + 0.5));
 }
@@ -800,12 +828,13 @@ static int dlaa_real_all(int first, int last)
 {
     int path, way;
     for (path = first; path <= last; path++) {
-        DWORD error[WAYS] = { 0 };
+        DWORD error[ALL_WAYS] = { 0 };
         int ran = 1, best = 1;
-        for (way = 0; way < WAYS; way++) {
+        for (way = 0; way < ALL_WAYS; way++) {
             char exe[MAX_PATH], command[2 * MAX_PATH];
             STARTUPINFOA si = { sizeof si };
             PROCESS_INFORMATION pi;
+            if (path < 5 ? way >= WAYS : way != RIGHT && way != NONE && way != CAMERA_ONLY) continue;
             GetModuleFileNameA(NULL, exe, MAX_PATH);
             sprintf_s(command, sizeof command, "\"%s\" real %d %d hardware", exe, path, way);
             fflush(stdout);

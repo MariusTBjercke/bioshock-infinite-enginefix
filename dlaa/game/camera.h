@@ -20,6 +20,11 @@ int camera_seen(void);                             // drawing thread: a known ca
 int camera_current(camera* out, int* cut);         // drawing thread: 0 when this frame has none
 void camera_frame_end(UINT width, UINT height);    // drawing thread; size of the back buffer
 
+// The matrix the game draws this frame with, jitter included; only after camera_seen().
+const float* camera_bound(void);
+const float* camera_shift(void);
+int camera_is_bound(const float* vp);              // these 64 bytes are that matrix
+
 // Clip position in the current picture to clip position in the earlier one, for row vectors.
 int camera_reproject(const camera* now, const camera* before, float out[16]);
 // A movement no player makes in one frame. Says which one in "why".

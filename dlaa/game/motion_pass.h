@@ -1,6 +1,6 @@
 // Draws the motion vectors (motion.hlsl) with the game's context, and leaves the context as it was.
 #pragma once
-#include "plugin.h"
+#include "camera.h"
 #include <d3d11.h>
 
 typedef struct {
@@ -20,6 +20,7 @@ typedef struct {
 
 int motion_open(motion_pass* m, ID3D11Device* device);   // any thread
 void motion_close(motion_pass* m);
+// "now" and "before" are for the characters, whose motion goes on top.
 // "picture" draws colours to look at instead of numbers. "stencil" may be NULL.
 void motion_draw(motion_pass* m, ID3D11DeviceContext* c, ID3D11RenderTargetView* to, ID3D11ShaderResourceView* depth,
-                 ID3D11ShaderResourceView* stencil, motion_constants* k, int picture);
+                 ID3D11ShaderResourceView* stencil, motion_constants* k, const camera* now, const camera* before, int picture);

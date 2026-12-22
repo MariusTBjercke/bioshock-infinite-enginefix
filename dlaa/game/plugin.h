@@ -24,6 +24,7 @@ typedef struct {
     int camera;          // read the camera and draw motion vectors
     int runtime;         // the helper runs DLSS; otherwise it copies
     int jitter, motion;  // 0: left out, to find faults
+    int characters;      // motion of their own for animated characters
     int show_motion;     // the motion vectors instead of the picture
     float fixed_jitter[2];   // pixels, instead of the usual jitter
     int preset;          // 11 is K

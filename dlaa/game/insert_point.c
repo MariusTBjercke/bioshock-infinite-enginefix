@@ -9,6 +9,7 @@
 
 #include "insert_point.h"
 #include "camera.h"
+#include "characters.h"
 #include "game_build.h"
 #include "roundtrip.h"
 #include "shader_store.h"
@@ -151,14 +152,18 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
         if (shader && shaders_hash(shader) != g_cfg.rt_shader) shader = NULL;
     }
     g_next = shader;
+    // The vertex shader is at + 0x38.
+    if (g_cfg.characters) characters_shader(state && !g_done && roundtrip_wanted() && camera_seen() ? *(void**)(state - 8 + 0x38) : NULL);
     o_set_state(r, edx, state);
 }
 
+// Index buffer, type (0: triangles), base vertex, lowest index, vertices, start, number of triangles, ...
 static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i)
 {
     if (g_cfg.camera && !g_depth_buffer && !g_done && g_looked < 500 && camera_seen()) find_depth_buffer(r);
     if (g_next) before_draw(r, "DrawIndexedPrimitive");
     o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+    if (characters_expected() && !b) characters_drawn(r, r->context, (int)c, (UINT)f, (UINT)g);
 }
 
 static void __fastcall draw_up(renderer* r, void* edx, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h)
