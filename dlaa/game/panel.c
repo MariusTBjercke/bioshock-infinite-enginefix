@@ -50,7 +50,7 @@ static void set_lamps(float to, int keep)
 
 static void change(int by)
 {
-    char text[2] = { 0 };
+    static const char* const k_model[] = { "Auto", "K", "L", "M" };   // 0, 11, 12, 13
     int i;
     if (g_row == ROW_DLAA) dlaa_roundtrip_switch(!roundtrip_look().on);
     if (g_row == ROW_MODE) {
@@ -64,10 +64,10 @@ static void change(int by)
         set_lamps(k_lamps[i < 0 ? 0 : i >= LAMPS ? LAMPS - 1 : i], 1);
     }
     if (g_row == ROW_MODEL) {
-        g_cfg.preset = 11 + (g_cfg.preset - 11 + by + 3) % 3;
-        text[0] = (char)('A' + g_cfg.preset - 1);
-        logf_("dlaa: preset %s", text);
-        ini_write("dlaa", "preset", text);
+        i = ((g_cfg.preset ? g_cfg.preset - 10 : 0) + by + 4) % 4;
+        g_cfg.preset = i ? i + 10 : 0;
+        logf_("dlaa: preset %s", k_model[i]);
+        ini_write("dlaa", "preset", k_model[i]);
         roundtrip_restart();
     }
 }
@@ -124,7 +124,7 @@ static void write(text_span* s, const roundtrip_state_now* r)
     sprintf_s(text, sizeof text, r->exposure == 1 ? "as DLSS makes them" : "brighter (%g)", r->exposure);
     row(s, ROW_LAMPS, "Small lamps", text);
     if (!g_open) return;
-    sprintf_s(text, sizeof text, "%c", 'A' + g_cfg.preset - 1);
+    sprintf_s(text, sizeof text, g_cfg.preset ? "%c" : "Auto (%c)", 'A' + r->model - 1);
     row(s, ROW_MODEL, "DLSS model", text);
     if (g_shown.ms > 0) span_printf(s, "   %.0f fps, %.1f ms a frame, slowest %.1f ms\n", 1000 / g_shown.ms, g_shown.ms, g_shown.worst);
     if (g_shown.wait > 0) span_printf(s, "   Waiting for the picture %.1f ms, DLSS itself %.1f ms\n", g_shown.wait, g_shown.helper);

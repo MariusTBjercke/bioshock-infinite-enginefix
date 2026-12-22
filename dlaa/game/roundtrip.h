@@ -27,6 +27,7 @@ typedef struct {
     int on, ready, came_back;          // came_back: this frame did
     UINT width, height;                // of the scene when it is drawn small, 0 otherwise
     const char* no_small;              // why the scene is not drawn small, NULL when nothing is wrong
+    int model;                         // 11 is K; what Auto stands for now
     const char* why;                   // it was given up, NULL when somebody switched it off
     float exposure;
     double wait_ms, helper_ms;         // of this frame

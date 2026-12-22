@@ -100,7 +100,7 @@ static int rt_panel(void)
     press(VK_NUMPAD6); frame(&s, 1, NULL);
     ini_text("preset", model);
     rt_wait(&s, RT_IDLE, 5000);
-    check("model: saved, and a new helper starts with it", !strcmp(model, "L") && rt_wait(&s, RT_READY, 15000) && rt_helper() != helper);
+    check("model: saved, and a new helper starts with it", !strcmp(model, "K") && rt_wait(&s, RT_READY, 15000) && rt_helper() != helper);
     h = open_helper();
     if (h) CloseHandle(h);
     press(VK_NUMPAD2); frame(&s, 1, NULL);

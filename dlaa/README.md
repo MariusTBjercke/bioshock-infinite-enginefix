@@ -162,7 +162,8 @@ stretched; when the game does something unexpected, DLAA takes over, and the men
 
 **On the screen** (`game/panel.c`, `game/screen_text.c`, `[screen]` in the ini). A key that switches something shows the
 new state for three seconds. `+` on the number pad opens a small menu with the frame rate and the wait: 8 and 2 choose
-a line, 4 and 6 change it (Num Lock on). The game sees these keys too. Mode, lamps and model are saved in the ini; another
+a line, 4 and 6 change it (Num Lock on). The game sees these keys too. Mode, lamps and model are saved in the ini. The
+model "Auto" (the default) is NVIDIA's recommendation: K for DLAA, Quality and Balanced, M for Performance. Another
 mode or model starts a new session of the helper, which takes some seconds. The text is drawn into the back buffer just before
 the game's end-of-frame function, so no graphics overlay is involved, and nothing is drawn when there is no text.
 

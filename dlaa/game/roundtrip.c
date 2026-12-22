@@ -130,6 +130,9 @@ static void leave(const char* why, int kind)
 
 // ---- opening and closing a session (our thread) -------------------------
 
+// NVIDIA's defaults in nvsdk_ngx_defs.h: K for DLAA, Quality and Balanced, M for Performance.
+static int model_for(int mode) { return g_cfg.preset ? g_cfg.preset : mode == MODES - 1 ? 13 : 11; }
+
 static ID3D11Texture2D* shared_texture(session* s, UINT width, UINT height, DXGI_FORMAT format, UINT bind, uint64_t* handle)
 {
     D3D11_TEXTURE2D_DESC d = { 0 };
@@ -184,7 +187,7 @@ static const char* configure(session* s)
     }
     c.flags = DSF_DLSS5_CONFIG_CLIENT_CREATES;
     c.feature = DSF_DLSS5_FEATURE_DLAA;
-    c.preset = g_cfg.preset;
+    c.preset = model_for(s->mode);
     for (i = 0; made && i < DSF_DLSS5_SLOT_MASK; i++) {
         c.formats[i] = format[i];
         int out = i == DSF_DLSS5_SLOT_OUTPUT;
@@ -265,6 +268,7 @@ static const char* open_session(session* s, int* kind)
     if (why) return why;
     logf_("roundtrip: ready, %ux%u, colour and result R16G16B16A16_FLOAT, depth R32_FLOAT, %.0f ms after the start, "
           "%u MB of address space free", s->width, s->height, now_ms() - t, g_freeMb);
+    if (g_cfg.camera) logf_("dlaa: %s with model %c%s", roundtrip_mode_name(s->mode), 'A' + model_for(s->mode) - 1, g_cfg.preset ? "" : " (auto)");
     if (s->mode) logf_("small scene: %s, %ux%u for %ux%u", roundtrip_mode_name(s->mode), s->width, s->height, s->full_width, s->full_height);
     return NULL;
 }
@@ -717,7 +721,7 @@ void roundtrip_enable(void)
     logf_("roundtrip: on, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.runtime ? "DLAA" : g_cfg.small_scene ? "small scene without DLSS" : "copies only", g_cfg.rt_key,
           g_cfg.rt_timeout_ms, g_cfg.rt_min_free_mb);
     if (g_cfg.camera)
-        logf_("dlaa: mode %s, preset %c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X)", roundtrip_mode_name(g_cfg.mode), 'A' + g_cfg.preset - 1,
+        logf_("dlaa: mode %s, preset %s%c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X)", roundtrip_mode_name(g_cfg.mode), g_cfg.preset ? "" : "Auto, ", 'A' + model_for(g_cfg.mode) - 1,
               g_cfg.jitter ? "on" : "off", g_cfg.motion ? "on" : "off", g_cfg.show_motion ? " and shown instead of the picture" : "",
               g_cfg.fixed_jitter[0], g_cfg.fixed_jitter[1], g_cfg.exposure, g_cfg.exposure_key);
 }
@@ -778,6 +782,7 @@ roundtrip_state_now roundtrip_look(void)
     r.on = g_on;
     r.ready = g_state == READY || g_cfg.small_scene;
     r.no_small = g_noSmall;
+    r.model = model_for(mode_now());
     if (g_planned) { r.width = g_small[0]; r.height = g_small[1]; }
     r.came_back = g_cameBack;
     r.why = g_gaveUp;

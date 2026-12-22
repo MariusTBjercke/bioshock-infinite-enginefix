@@ -84,8 +84,8 @@ static void read_dlaa(void)
 {
     char preset[8], mode[16];
     int bypass = ini_int("roundtrip", "bypass", 1, 0, 1), copy = ini_int("dlaa", "debug_copy", 0, 0, 1), looks;
-    GetPrivateProfileStringA("dlaa", "preset", "K", preset, sizeof preset, g_ini);
-    g_cfg.preset = preset[0] == 'L' || preset[0] == 'l' ? 12 : preset[0] == 'M' || preset[0] == 'm' ? 13 : 11;
+    GetPrivateProfileStringA("dlaa", "preset", "Auto", preset, sizeof preset, g_ini);
+    g_cfg.preset = !_stricmp(preset, "K") ? 11 : !_stricmp(preset, "L") ? 12 : !_stricmp(preset, "M") ? 13 : 0;
     GetPrivateProfileStringA("dlaa", "mode", "DLAA", mode, sizeof mode, g_ini);
     for (g_cfg.mode = MODES - 1; g_cfg.mode > 0 && _stricmp(mode, roundtrip_mode_name(g_cfg.mode)); g_cfg.mode--) { }
     g_cfg.texture_bias = ini_float("dlaa", "texture_bias", "0", 3);
