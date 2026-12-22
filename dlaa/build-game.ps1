@@ -47,7 +47,10 @@ foreach ($shader in @(@("motion", "corner", "vs_5_0"), @("motion", "motion", "ps
 
 $asi = Join-Path $out "bioshock_infinite_dlaa.asi"
 $files = Get-ChildItem -LiteralPath $source -Filter *.c | ForEach-Object { $_.FullName }
-Invoke-Cl "bioshock_infinite_dlaa" $files @("/LD") "d3d11.lib dxguid.lib user32.lib gdi32.lib /OUT:`"$asi`" /IMPLIB:`"$objects\dlaa.lib`""
+$version = Join-Path $objects "version.res"
+cmd /d /c "call `"$vcvarsall`" x86 >nul && rc /nologo /fo `"$version`" `"$source\version.rc`""
+if ($LASTEXITCODE -ne 0) { throw "Compiling version.rc failed with exit code $LASTEXITCODE" }
+Invoke-Cl "bioshock_infinite_dlaa" $files @("/LD") "`"$version`" d3d11.lib dxguid.lib user32.lib gdi32.lib /OUT:`"$asi`" /IMPLIB:`"$objects\dlaa.lib`""
 Copy-Item -LiteralPath (Join-Path $source "bioshock_infinite_dlaa.ini") -Destination $out -Force
 Write-Host "Built $asi"
 if (-not ($Test -or $Dlaa)) { exit 0 }

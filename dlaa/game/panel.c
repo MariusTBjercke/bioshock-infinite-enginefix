@@ -146,7 +146,7 @@ static void write(text_span* s, const roundtrip_state_now* r)
     row(s, ROW_MODEL, "DLSS model", text);
     if (g_shown.ms > 0) span_printf(s, "   %.0f fps, %.1f ms a frame, slowest %.1f ms\n", 1000 / g_shown.ms, g_shown.ms, g_shown.worst);
     if (g_shown.wait > 0) span_printf(s, "   Waiting for the picture %.1f ms, DLSS itself %.1f ms\n", g_shown.wait, g_shown.helper);
-    span_printf(s, "   Arrow keys, or 8 2 4 6 on the number pad");
+    span_printf(s, "   Arrow keys, or 8 2 4 6 on the number pad\n   NVIDIA DLSS, (c) NVIDIA Corporation");
 }
 
 void panel_frame(ID3D11Device* device, ID3D11DeviceContext* context, IDXGISwapChain* swap)

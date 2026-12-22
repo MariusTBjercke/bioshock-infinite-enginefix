@@ -650,7 +650,7 @@ static int dlaa_view(void)
 static int dlaa_missing(void)
 {
     cam_ini(0, "");
-    gives_up("DLAA needs nvngx_dlss.dll in dlaa");
+    gives_up("NVIDIA's nvngx_dlss.dll is missing: run install-dlss.cmd in the dlaa folder");
     check("and nothing was started", !log_has("helper: started"));
     return g_failed;
 }
@@ -658,7 +658,7 @@ static int dlaa_missing(void)
 static int dlaa_refused(void)
 {
     cam_ini(0, "");
-    gives_up("the helper cannot work with this nvngx_dlss.dll");
+    gives_up("DLSS does not start: it needs an RTX card");
     check("a file that is not NVIDIA's: one try", log_count("helper: started") == 1 && log_has("helper: status 2"));
     return g_failed;
 }

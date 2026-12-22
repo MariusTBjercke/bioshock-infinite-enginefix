@@ -6,6 +6,7 @@
 // it. It does nothing in another program, in another build of the game
 // or when the game does not use Direct3D 11.
 
+#include "../../src/version.h"
 #include "plugin.h"
 #include "d3d_hooks.h"
 #include "roundtrip.h"
@@ -135,11 +136,12 @@ static void attach(HINSTANCE inst)
     if (slash) *slash = 0;
     sprintf_s(g_ini, MAX_PATH, "%s\\" FILE_STEM ".ini", g_dir);
     if (ini_int("general", "log", 1, 0, 1)) open_log();
+    logf_("BioShock Infinite DLSS " ENGINEFIX_VERSION);
     if (!ini_int("general", "enabled", 1, 0, 1)) {
         logf_("general: enabled=0 - nothing is hooked");
         return;
     }
-    g_cfg.key = ini_key("trace", "key", "0x91");
+    g_cfg.key = ini_key("trace", "key", "0");
     g_cfg.frames = ini_int("trace", "frames", 1, 1, 4);
     g_cfg.pictures = ini_int("trace", "pictures", 0, 0, 1);
     g_cfg.picture_width = ini_int("trace", "picture_width", 1280, 64, 8192);

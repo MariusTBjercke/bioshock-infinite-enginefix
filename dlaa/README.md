@@ -1,4 +1,4 @@
-# DLAA / DLSS helper (experiment)
+# DLSS and DLAA
 
 The game is a 32-bit process and NVIDIA's DLSS runtime is 64-bit only. This helper runs DLSS in a
 64-bit process and shares textures and fences with the game. The game side (`game/`) can trace one frame
@@ -46,8 +46,8 @@ powershell -ExecutionPolicy Bypass -File dlaa\build-game.ps1 -Test
 ```
 
 The plugin needs no DLSS SDK; `-Test` also needs the helper from `dlaa\build.ps1`. Copy `bioshock_infinite_dlaa.asi` and `.ini` from `dlaa\build\game` to the plugin
-folder while the game is closed. In the game, **Scroll Lock** writes a frame to `dlaa-trace\<time>` there
-(`[trace] key`). The log `bioshock_infinite_dlaa.log` says when it is finished, or why it was refused.
+folder while the game is closed. In the game, the key `[trace] key` writes a frame to
+`dlaa-trace\<time>` there; it is off by default, `0x91` is Scroll Lock. The log `bioshock_infinite_dlaa.log` says when it is finished, or why it was refused.
 
 | File | What |
 |---|---|
@@ -153,6 +153,11 @@ ScreenPercentage at 100.
    sideways movement 0.1 was slightly worse than no anti-aliasing (error 0.804 against 0.771). So watch for blur
    and flicker in motion, and try 0.25 if there is any.
    Numbers: [docs/validation/dlaa-game-2026-12-22.md](../docs/validation/dlaa-game-2026-12-22.md).
+
+**Sharpness** (`[dlaa] sharpness=`, 0 to 1, or the menu; default 0). DLSS has no sharpening of its own any more, so the plugin does it
+after DLSS, before bloom and tone mapping (`sharpen` in `game/small_scene.hlsl`). Strong edges get less than fine detail, and nothing
+gets more than a quarter brighter than what is around it. Quality on the still test camera: detail 97% of the reference
+without it, 105% with 0.3, 118% with 0.6, 157% with 1; the error grows from 0.257 to 0.323, 0.525 and 1.261.
 
 **Quality, Balanced, Performance.** `[dlaa] mode=`, or the line "Mode" in the menu. The game draws its scene with 2/3, 0.58
 or 1/2 of the width and height in the corner of its own full-size textures, and DLSS makes the full picture of it

@@ -24,7 +24,8 @@ that an ASI loader in `Binaries\Win32` loads.
 | Subtitles for Voxophones | `src/voxophones.c`, `src/captions.c` |
 | Quick save and quick load keys | `src/quicksave.c` |
 | Stand-in test program | `tests/standin.c` |
-| Experiment: DLAA/DLSS through a 64-bit helper (branch `dlaa`) | `dlaa/`, plan `infinite-dlaa` |
+| DLSS/DLAA through a 64-bit helper, a plugin and download of its own | `dlaa/`, plan `infinite-dlaa` |
+| Both release zips | `tools/package-release.ps1` |
 | Fix write-ups / evidence / research | `docs/fixes/`, `docs/validation/`, `docs/research.md` |
 
 ## Verified facts (Steam build 26635214; re-verify before contradicting)

@@ -14,3 +14,4 @@ Game addresses are RVAs (the exe has ASLR).
 | [quick-save.md](quick-save.md) | Save anywhere and load from a key | `[quicksave] enabled`, off by default | save, load and restart tested in a quiet place 2026-12-19; the kept quick save loaded after an autosave 2026-12-22, not yet after a restart; the text on screen is not run in the game yet |
 | [memory-log.md](memory-log.md) | Log the address space and who owns the large blocks | `[diagnostics] memory_log` | run in game 2026-12-19 |
 | [crash-capture.md](crash-capture.md) | Log lines and minidump on an unhandled exception | `[diagnostics] crash_dump` | filter armed in game, no crash seen yet |
+| [dlss.md](dlss.md) | NVIDIA DLSS and DLAA, a plugin of its own | `[roundtrip] on`, off by default | all modes run in game 2026-12-22 |

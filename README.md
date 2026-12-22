@@ -4,7 +4,9 @@ Runtime fixes for **BioShock Infinite: Legacy Edition** on PC: a small plugin th
 problems in memory while the game runs. The game's files are never modified, and your
 saves only if you turn on quick save.
 
-**Status: in development, no release yet.**
+**Status: 0.1.0 is the first release.** Two downloads on
+[Releases](https://github.com/MariusTBjercke/bioshock-infinite-enginefix/releases): the **Engine Fix**, and
+**DLSS**, an optional plugin of its own that is off until you switch it on. Each works without the other.
 
 ## What it fixes
 
@@ -20,6 +22,21 @@ saves only if you turn on quick save.
 
 Details: [docs/fixes/](docs/fixes/).
 
+## DLSS and DLAA (optional)
+
+`BioshockInfiniteDLSS` adds NVIDIA DLSS to a game that never had it: DLAA at full resolution, or Quality, Balanced and
+Performance, with a sharp HUD. The game is 32-bit and DLSS is 64-bit only, so a small helper program runs DLSS
+and shares the picture with the game on the graphics card.
+
+- Press **+** on the number pad for the menu: mode, sharpness, small lamps, DLSS model, frame rate. **\*** switches DLSS on and off.
+- Needs a GeForce RTX card. Tested on one PC only (RTX 5070 Ti, driver 621.40, 3840x2160).
+- NVIDIA's `nvngx_dlss.dll` is not included. `install-dlss.cmd` in the `dlaa` folder asks first, then downloads it from
+  NVIDIA's GitHub page and checks it.
+- Turn off other anti-aliasing (the game's own, SMAA). Works with Infinite Advanced Configurator and without it.
+- Doors, gondolas, leaves and water may smear a little when they move.
+
+How it works, and all the settings: [dlaa/README.md](dlaa/README.md).
+
 ## Requirements
 
 - BioShock Infinite: Legacy Edition. Tested on Steam build 26635214.
@@ -28,14 +45,21 @@ Details: [docs/fixes/](docs/fixes/).
 
 ## Install
 
-Put `bioshock_infinite_enginefix.asi` and `bioshock_infinite_enginefix.ini` in
-`Binaries\Win32\scripts`. The log next to them says what was applied. Delete both to uninstall.
+Extract the zip into the game folder (the one that holds `Binaries`). The files end up in
+`Binaries\Win32\scripts`, and the log next to them says what was applied. Delete them to uninstall. For DLSS, also run
+`Binaries\Win32\scripts\dlaa\install-dlss.cmd`.
 
 ## Building from source
 
 Needs Visual Studio with the x86 C++ tools. Run `build.bat`, or `build.bat test` to run the
-stand-in test as well.
+stand-in test as well. DLSS: [dlaa/README.md](dlaa/README.md). `tools\package-release.ps1` makes the zips.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE), except NVIDIA's parts of the DLSS download.
+
+The DLSS plugin uses NVIDIA DLSS, (c) NVIDIA Corporation, under the
+[NVIDIA RTX SDKs License](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt). NVIDIA, NVIDIA DLSS and GeForce RTX are
+trademarks of NVIDIA Corporation, which has not made or endorsed this mod. The helper is based on
+[dsf-enhanced](https://github.com/xob0t/dsf-enhanced) by xob0t (MIT). See
+[THIRD-PARTY.txt](dlaa/dist-files/THIRD-PARTY.txt).

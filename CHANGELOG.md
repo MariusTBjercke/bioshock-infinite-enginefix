@@ -1,8 +1,10 @@
 # Changelog
 
-## 0.0.1 (unreleased)
+## 0.1.0 (2026-12-22)
 
-Development build, not for players.
+First release. Tested on Steam build 26635214 (`Version.ini`: `Changelist=29795`).
+
+**Engine Fix**
 
 - Smaller stacks for threads that would get the game's 5 MB default (`[fixes] thread_stacks`).
 - The game reads at most 256 MB of textures at once during a load (`[fixes] texture_load_mb`).
@@ -14,3 +16,10 @@ Development build, not for players.
   do not replace it. The text on screen says that it is a quick save.
 - Address space log, with the owners of large blocks at level 2 (`[diagnostics] memory_log`).
 - Crash capture: log lines and a minidump on an unhandled exception (`[diagnostics] crash_dump`).
+
+**DLSS** (optional, a download of its own, off until it is switched on)
+
+- NVIDIA DLAA, and DLSS Quality, Balanced and Performance, through a 64-bit helper program.
+- A small menu (`+` on the number pad): mode, sharpness, small lamps, DLSS model, frame rate.
+- People and animals have motion vectors of their own. Doors, gondolas, leaves and water do not yet.
+- `install-dlss.cmd` downloads NVIDIA's `nvngx_dlss.dll`; it is not included.

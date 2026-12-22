@@ -1,0 +1,45 @@
+THIRD-PARTY SOFTWARE IN "BIOSHOCK INFINITE DLSS"
+
+NVIDIA DLSS
+-----------
+This software uses NVIDIA DLSS (NVIDIA RTX SDKs), (c) NVIDIA Corporation. All rights reserved.
+This software contains source code provided by NVIDIA Corporation.
+
+dlaa\dsf-dlss5-helper.exe contains NVIDIA's loader library for DLSS. install-dlss.cmd downloads
+nvngx_dlss.dll from NVIDIA. Both are NVIDIA's property and are not covered by this mod's MIT license. They
+are used under the NVIDIA RTX SDKs License, which also applies to you:
+https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt
+In particular, you may not reverse engineer NVIDIA's parts, remove their notices, or pass them on by
+themselves.
+
+NVIDIA, NVIDIA DLSS, NVIDIA RTX and GeForce RTX are trademarks or registered trademarks of NVIDIA
+Corporation. This mod is not made, supported or endorsed by NVIDIA.
+
+dsf-enhanced
+------------
+The helper program is based on dsf-enhanced by xob0t, https://github.com/xob0t/dsf-enhanced
+
+MIT License
+
+Copyright (c) 2026 xob0t
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+BioShock Infinite is a trademark of Take-Two Interactive Software. This mod is not affiliated with
+2K, Irrational Games or Take-Two.

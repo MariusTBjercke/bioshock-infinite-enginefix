@@ -235,7 +235,7 @@ static const char* open_session(session* s, int* kind)
 
     *kind = OFF;
     if (!helper_installed()) return "the helper is not there (" HELPER_FOLDER "\\" HELPER_EXE " next to this plugin)";
-    if (g_cfg.runtime && !helper_has_runtime()) return "DLAA needs nvngx_dlss.dll in " HELPER_FOLDER " next to this plugin";
+    if (g_cfg.runtime && !helper_has_runtime()) return "NVIDIA's nvngx_dlss.dll is missing: run install-dlss.cmd in the " HELPER_FOLDER " folder";
     if (ID3D11Device_GetCreationFlags(s->device) & D3D11_CREATE_DEVICE_SINGLETHREADED)
         return "the game's device allows only one thread";
     if (FAILED(ID3D11DeviceContext_QueryInterface(s->context, &IID_ID3D11DeviceContext4, (void**)&s->context4)))
@@ -262,7 +262,7 @@ static const char* open_session(session* s, int* kind)
     g_helloed = 1;
     if (ack.status != DSF_DLSS5_OK || !(ack.features & DSF_DLSS5_FEATURE_BIT(DSF_DLSS5_FEATURE_DLAA))) {
         if (ack.status != DSF_DLSS5_ERR_DEVICE) *kind = OFF;   // the next try would say the same
-        return "the helper cannot work with this nvngx_dlss.dll, driver or graphics card";
+        return "DLSS does not start: it needs an RTX card, a recent driver and the right nvngx_dlss.dll";
     }
     why = configure(s);
     if (why) return why;
