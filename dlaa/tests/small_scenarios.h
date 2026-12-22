@@ -12,6 +12,8 @@ static struct {
     int restored;                // at the draw of the insert point the view had its whole rectangle
     int whole, broken;           // frames
     float bias_scene, bias_after;   // of the sampler that reaches the game's function
+    float bias_cube;                // the same for a cube map, in the scene
+    ID3D11ShaderResourceView *cube, *flat;
     int depth_whole;                       // between the insert point and tone mapping
     int no_insert_point, other_function, no_depth, other_matrix;
     double off;                  // worst difference in the colour, away from the edges
@@ -28,12 +30,13 @@ static int view_is(const shot* p, int w, int h)
 }
 static int view_is_whole(const shot* p) { return view_is(p, (int)p->e.w, (int)p->e.h) && !memcmp(p->view + 0x4F0, p->source + 0x4F0, 16); }
 
-static float set_texture(void)
+static float set_texture(ID3D11ShaderResourceView* view)
 {
     static UINT state[15];       // 8 bytes, then the description of the sampler
+    ID3D11ShaderResourceView* texture[2] = { view, NULL };   // the game's texture starts with its view
     state[2] = 0x55; state[14] = 0x77;
     *(float*)&state[6] = 0.25f;
-    GAME(set_texture_t, 0x168)(&g_renderer, NULL, (void*)1, 2, 3, (const char*)&state[2], (void*)5, 0, -1, -1);
+    GAME(set_texture_t, 0x168)(&g_renderer, NULL, (void*)1, 2, 3, (const char*)&state[2], g_texture.given = texture, 0, -1, -1);
     return g_texture.bias;
 }
 
@@ -69,7 +72,9 @@ static void small_draw(scene* s)
     }
     if (sm.other_matrix) *(float*)(cam.now->view + 0x1B0) += 1;
     bind_view(cam.now->view);
-    sm.bias_scene = set_texture();
+    sm.bias_scene = set_texture(sm.flat);
+    sm.bias_cube = set_texture(sm.cube);
+    g_texture.wrong += set_texture(NULL) != sm.bias_scene;
     ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &s->hdr, s->dsv);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&rt.other + 8);
     GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -157,7 +162,7 @@ static __declspec(noinline) void small_part(scene* s)
     if (sm.no_depth) rt.view[1] = rt.view[0];
     rt_part(s);
     rt.view[1] = depth;
-    sm.bias_after = set_texture();
+    sm.bias_after = set_texture(sm.flat);
     sm.depth_whole = depth_whole(s);
     ID3D11DeviceContext_PSSetShaderResources(s->ctx, 4, 1, &sm.shafts_view);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&sm.tone + 8);
@@ -201,12 +206,66 @@ static void small_ini(int bypass, const char* dlaa)
     cam_ini(bypass, text);
 }
 
+// A cube map with 0, 60, 120, 180 in its levels, as a reflection probe has softer and softer ones.
+static ID3D11ShaderResourceView* make_probe(ID3D11Device* dev)
+{
+    D3D11_TEXTURE2D_DESC d = { 8, 8, 4, 6, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_TEXTURECUBE };
+    D3D11_SUBRESOURCE_DATA data[24];
+    static unsigned char level[4][8 * 8 * 4];
+    ID3D11Texture2D* t;
+    ID3D11ShaderResourceView* v;
+    int i;
+    for (i = 0; i < 4; i++) memset(level[i], 60 * i, sizeof level[i]);
+    for (i = 0; i < 24; i++) { data[i].pSysMem = level[i % 4]; data[i].SysMemPitch = (8 >> i % 4) * 4; data[i].SysMemSlicePitch = 0; }
+    if (FAILED(ID3D11Device_CreateTexture2D(dev, &d, data, &t)) || FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource*)t, NULL, &v))) exit(1);
+    ID3D11Texture2D_Release(t);
+    return v;
+}
+
+// What a material gets that asks for level 2 of the probe, through a sampler with this bias: 120 is right.
+static double read_probe(scene* s, float bias)
+{
+    static const char text[] = "TextureCube Probe : register(t0); SamplerState S : register(s0); RWTexture2D<float> To : register(u0);\n"
+        "[numthreads(1, 1, 1)] void main() { To[uint2(0, 0)] = Probe.SampleLevel(S, float3(1, 0.2, 0.3), 2).r * 255; }";
+    D3D11_SAMPLER_DESC sd = { D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, 0, 1, D3D11_COMPARISON_NEVER, { 0 }, 0, D3D11_FLOAT32_MAX };
+    D3D11_TEXTURE2D_DESC d = { 1, 1, 1, 1, DXGI_FORMAT_R32_FLOAT, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, 0 };
+    ID3D11UnorderedAccessView *to, *none = NULL;
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11ComputeShader* cs;
+    ID3D11SamplerState* sampler;
+    ID3D11Texture2D *t, *read;
+    ID3DBlob* code;
+    double value;
+    sd.MipLODBias = bias;
+    if (FAILED(D3DCompile(text, sizeof text - 1, NULL, NULL, NULL, "main", "cs_5_0", 0, 0, &code, NULL)) ||
+        FAILED(ID3D11Device_CreateComputeShader(s->dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &cs)) || FAILED(ID3D11Device_CreateSamplerState(s->dev, &sd, &sampler)) ||
+        FAILED(ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &t)) || FAILED(ID3D11Device_CreateUnorderedAccessView(s->dev, (ID3D11Resource*)t, NULL, &to))) exit(1);
+    d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &read))) exit(1);
+    ID3D11DeviceContext_CSSetShader(s->ctx, cs, NULL, 0);
+    ID3D11DeviceContext_CSSetShaderResources(s->ctx, 0, 1, &sm.cube);
+    ID3D11DeviceContext_CSSetSamplers(s->ctx, 0, 1, &sampler);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(s->ctx, 0, 1, &to, NULL);
+    ID3D11DeviceContext_Dispatch(s->ctx, 1, 1, 1);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(s->ctx, 0, 1, &none, NULL);
+    ID3D11DeviceContext_CSSetShader(s->ctx, NULL, NULL, 0);
+    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)read, (ID3D11Resource*)t);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)read, 0, D3D11_MAP_READ, 0, &m))) exit(1);
+    value = *(float*)m.pData;
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)read, 0);
+    ID3D11Texture2D_Release(read); ID3D11UnorderedAccessView_Release(to); ID3D11Texture2D_Release(t);
+    ID3D11SamplerState_Release(sampler); ID3D11ComputeShader_Release(cs); ID3D10Blob_Release(code);
+    return value;
+}
+
 static void small_open(scene* s, UINT w, UINT h)
 {
     D3D11_TEXTURE2D_DESC d = { w / 4, h / 4, 1, 1, DXGI_FORMAT_R16G16B16A16_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
     cam_scene(s, w, h);
     ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &sm.shafts);
     ID3D11Device_CreateShaderResourceView(s->dev, (ID3D11Resource*)sm.shafts, NULL, &sm.shafts_view);
+    sm.cube = make_probe(s->dev);
+    sm.flat = sm.shafts_view;
     d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &sm.read_shafts);
     d.Width = w; d.Height = h; d.Format = DXGI_FORMAT_R32_FLOAT;
@@ -224,7 +283,7 @@ static void small_close(scene* s)
     int i;
     rt_switch(2);
     for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
-    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth);
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube);
     cam_close(s);
 }
 
@@ -407,6 +466,9 @@ static int small_quality(void)
     check("40 frames through the helper: whole, HUD untouched, jitter in pixels of the small picture", !bad && different == 18 && all_whole());
     check("world textures are sharper by log2(512/768), and only until the insert point",
           near_to(sm.bias_scene, 0.25 + log(512.0 / 768) / log(2.0)) && sm.bias_after == 0.25f && !g_texture.wrong);
+    printf("        level 2 of a reflection probe is 120: %.1f with the bias of flat textures, %.1f with the one it gets\n",
+           read_probe(&s, sm.bias_scene - 0.25f), read_probe(&s, sm.bias_cube - 0.25f));
+    check("reflection probes keep the level that the material asks for", sm.bias_cube == 0.25f && fabs(read_probe(&s, sm.bias_cube - 0.25f) - 120) < 1);
 
     a = next_shot(e);
     sm.other_matrix = 1;

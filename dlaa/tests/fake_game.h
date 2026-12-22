@@ -153,14 +153,14 @@ static void __fastcall game_set_view(game_renderer* r, void* edx, const char* vi
     g_viewsBound++;
 }
 // Set a texture: only the bias of the sampler and that the arguments come through.
-static struct { float bias; int calls, wrong; } g_texture;
+static struct { float bias; int calls, wrong; void* given; } g_texture;
 static void __fastcall game_set_texture(game_renderer* r, void* edx, void* shader, UINT slot, UINT sampler_slot, const char* state,
                                         void* texture, float bias, float largest, float smallest)
 {
     (void)r; (void)edx;
     g_texture.calls++;
     g_texture.bias = state ? *(const float*)(state + 0x10) : 99;
-    g_texture.wrong += shader != (void*)1 || slot != 2 || sampler_slot != 3 || texture != (void*)5 || bias != 0 || largest != -1 || smallest != -1 ||
+    g_texture.wrong += shader != (void*)1 || slot != 2 || sampler_slot != 3 || texture != g_texture.given || bias != 0 || largest != -1 || smallest != -1 ||
                        (state && (*(const UINT*)state != 0x55 || *(const UINT*)(state + 0x30) != 0x77));
 }
 typedef void* (__fastcall *make_scene_t)(void*, void*, void* family, void* canvas, UINT x);

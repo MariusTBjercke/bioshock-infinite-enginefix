@@ -3,7 +3,12 @@
 // The game has a bias of its own (docs/dlaa-upscaling.md, section 4), but with that it makes a new
 // sampler at every call. So its sampler description is copied, with our bias added, and the game's
 // function gets the copy. It keeps samplers by what is in the description, so each is made once.
+//
+// Not for cube maps. The game's materials read the reflection probe at a level that they work out from how
+// shiny they are, not from the size on screen, and Direct3D adds the bias to such a level too: metal then
+// got sharper and brighter reflections than at full size.
 
+#include <d3d11.h>
 #include "texture_bias.h"
 #include "game_build.h"
 #include <string.h>
@@ -18,11 +23,21 @@ typedef void (__fastcall *set_texture_t)(void* renderer, void*, void* shader, UI
 static set_texture_t o_set_texture;
 static float g_bias;
 
+// The game's texture starts with its view.
+static int is_cube(void* texture)
+{
+    ID3D11ShaderResourceView* v = texture ? *(ID3D11ShaderResourceView**)texture : NULL;
+    D3D11_SHADER_RESOURCE_VIEW_DESC d;
+    if (!v) return 0;
+    ID3D11ShaderResourceView_GetDesc(v, &d);
+    return d.ViewDimension == D3D11_SRV_DIMENSION_TEXTURECUBE || d.ViewDimension == D3D11_SRV_DIMENSION_TEXTURECUBEARRAY;
+}
+
 static void __fastcall set_texture(void* r, void* edx, void* shader, UINT slot, UINT sampler_slot, const char* state,
                                    void* texture, float bias, float largest, float smallest)
 {
     char copy[STATE_SIZE];
-    if (g_bias != 0 && state) {
+    if (g_bias != 0 && state && !is_cube(texture)) {
         memcpy(copy, state - 8, sizeof copy);
         *(float*)(copy + STATE_BIAS) += g_bias;
         state = copy + 8;

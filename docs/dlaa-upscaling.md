@@ -158,8 +158,15 @@ bound, 0 at the insert point and at the end of the frame. Post-processing, the H
 (shadow maps, screen pictures) do not change with a bias. `[dlaa] texture_bias` is added to it: some prefer a
 little more or less.
 
-Not known: whether any world texture goes another way (slot `+0x144` sets one without bias), and whether cube
-maps for reflections become too sharp. NVIDIA's guide advises a stronger bias than this for DLSS (from memory, to be
+**Cube maps get no bias** (**confirmed**). 99 of the 378 pixel shaders in the traces read the reflection probe
+(`CubeMapProbeTexture`) with `sample_l`, at a level worked out from how shiny the material is. Direct3D adds the
+sampler's bias to that level too: level 2 became 1.4 in Quality, so reflections were sharper and metal brighter. In two
+screenshots of a door in 0.1.0 its brass plates were 18 to 31% brighter with DLSS, painted wood and floor 0 to 2%; the player
+saw it in Quality and not in DLAA. The other `sample_l` in the traces ask for level 0 of a flat texture. A
+texture of the game starts with its shader resource view (`0x651CA0` passes its address to PSSetShaderResources), and
+the view says whether it is a cube map.
+
+Not known: whether any world texture goes another way (slot `+0x144` sets one without bias). NVIDIA's guide advises a stronger bias than this for DLSS (from memory, to be
 checked); start with -0.585.
 
 ## 5. Our own parts
