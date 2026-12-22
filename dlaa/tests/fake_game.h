@@ -130,7 +130,7 @@ static void __fastcall game_draw_up(game_renderer* r, void* edx, UINT a, UINT b,
 // memory take turns, as in the game, so a new view may have the address of an old one.
 #define VIEW_BYTES 0x11A0
 typedef struct { const char* view; } game_family;
-typedef struct { char unknown[0x50]; char* views; int count; } game_scene_renderer;
+typedef struct { char unknown[0x50]; char* views; int count; char unknown2[0x58]; int width, height; } game_scene_renderer;
 static char g_viewMemory[4][VIEW_BYTES];
 static game_scene_renderer g_sceneRenderer[4];
 static int g_viewsMade, g_viewsBound;
@@ -142,6 +142,8 @@ static void* __fastcall game_make_scene_renderer(game_scene_renderer* r, void* e
     r->count = 1;
     memset(r->views, 0, VIEW_BYTES);
     memcpy(r->views, family->view, 0x6D0);
+    r->width = (int)*(const float*)(family->view + 0x3C);
+    r->height = (int)*(const float*)(family->view + 0x40);
     return r;
 }
 static void __fastcall game_set_view(game_renderer* r, void* edx, const char* view, const float* vp, const float* origin)
@@ -192,6 +194,7 @@ static void game_build(void)
         ExitProcess(1);
     }
     C_ASSERT(offsetof(game_renderer, context) == 0x4C && offsetof(game_viewport, swap) == 0x18);
+    C_ASSERT(offsetof(game_scene_renderer, width) == 0xB0);
     C_ASSERT(offsetof(game_renderer, instances) == 0xC8 && offsetof(game_renderer, constants) == 0x3D8);
     C_ASSERT(offsetof(game_constants, size) == 0x2C && offsetof(game_constants, data) == 0x34);
     C_ASSERT(offsetof(game_state, layout) == 0x34 && offsetof(game_declaration, count) == 0x1C0);

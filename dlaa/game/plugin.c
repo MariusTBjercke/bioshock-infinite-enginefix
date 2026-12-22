@@ -91,7 +91,9 @@ static void read_dlaa(void)
     g_cfg.show_motion = ini_int("dlaa", "debug_motion", 0, 0, 1);
     g_cfg.fixed_jitter[0] = ini_float("dlaa", "debug_jitter_x", "0", 200);
     g_cfg.fixed_jitter[1] = ini_float("dlaa", "debug_jitter_y", "0", 200);
-    looks = g_cfg.show_motion || g_cfg.fixed_jitter[0] != 0 || g_cfg.fixed_jitter[1] != 0;
+    g_cfg.small_scene = ini_int("dlaa", "small_scene", 0, 0, 1);
+    g_cfg.shafts_shader = ini_hash("dlaa", "light_shafts_shader", "4ab9826300c38429");
+    looks = g_cfg.small_scene || g_cfg.show_motion || g_cfg.fixed_jitter[0] != 0 || g_cfg.fixed_jitter[1] != 0;
     g_cfg.camera = !bypass || looks;
     g_cfg.runtime = !bypass && !looks && !copy;
     g_cfg.jitter = !bypass && !looks && !ini_int("dlaa", "no_jitter", 0, 0, 1);

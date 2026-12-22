@@ -105,6 +105,8 @@ static void fill_view(char* view, const eye* e)
     ((float*)(view + 0x34))[0] = ((float*)(view + 0x34))[1] = 0;
     ((float*)(view + 0x3C))[0] = (float)e->w; ((float*)(view + 0x3C))[1] = (float)e->h;
     ((int*)(view + 0x54))[0] = ((int*)(view + 0x54))[1] = 0;
+    ((int*)(view + 0x54))[2] = (int)e->w; ((int*)(view + 0x54))[3] = (int)e->h;
+    for (i = 0; i < 4; i++) ((float*)(view + 0x4F0))[i] = i == 1 ? -0.5f : 0.5f;
     put(view, 0x70, whole);
     put(view, 0xB0, p);
     put(view, 0x170, turn);
@@ -179,7 +181,7 @@ static int moved_by(const char* before, const char* after, double dx, double dy,
 
 // ---- the camera's part of a frame ---------------------------------------
 
-typedef struct { char source[0x6D0]; eye e; char* view; double jitter[2]; int made; } shot;
+typedef struct { char source[0x6D0]; eye e; char* view; game_scene_renderer* renderer; double jitter[2]; int made; } shot;
 
 static struct {
     shot *now, *before;          // drawn in this frame, and the last one that came back
@@ -224,9 +226,10 @@ static void take_shot(shot* p, eye e)
     f.view = p->source;
     r = (game_scene_renderer*)SCENE_CALL(&g_sceneRenderer[g_viewsMade % 4], NULL, &f, (void*)0x1234, 0);
     p->view = r->views;
+    p->renderer = r;
     p->e = e;
-    p->jitter[0] = ((float*)(p->view + 0xB0))[8] * e.w / 2;
-    p->jitter[1] = ((float*)(p->view + 0xB0))[9] * e.h / -2;
+    p->jitter[0] = ((float*)(p->view + 0xB0))[8] * *(const float*)(p->view + 0x3C) / 2;
+    p->jitter[1] = ((float*)(p->view + 0xB0))[9] * *(const float*)(p->view + 0x40) / -2;
 }
 
 static void bind_view(const char* view) { GAME(set_view_t, 0x1AC)(&g_renderer, NULL, view, (const float*)(view + 0x1B0), (const float*)(view + 0x380)); }
@@ -362,6 +365,7 @@ static int cam_ready(scene* s, eye e)
     double end = now() + 15;
     while (now() < end && rt_state() != RT_READY) { draw_shot(s, next_shot(e)); Sleep(5); }
     if (rt_state() != RT_READY) return 0;
+    rt_switch(1);      // the last frame may have been the first one with the helper
     cam.before = NULL; cam.worst = cam.largest = 0; cam.weapon_wrong = 0;
     rt.exact = rt.wrong = 0;
     return 1;

@@ -9,7 +9,7 @@ typedef struct {
     ID3D11Device* device;
     ID3D11DeviceContext* context;
     ID3D11Texture2D *color, *depth;   // RGBA16F and R32_FLOAT, both width x height
-    ID3D11ShaderResourceView* depth_view;   // of "depth"
+    ID3D11ShaderResourceView *color_view, *depth_view;   // of these two
     ID3D11Texture2D* depth_buffer;    // the real one, for its stencil; NULL when it was not found
     UINT width, height;
 } scene_inputs;
@@ -19,11 +19,13 @@ void roundtrip_enable(void);          // from DllMain, when the hooks are in pla
 int roundtrip_wanted(void);           // enabled, switched on and not given up
 void roundtrip_frame(const scene_inputs* in);   // drawing thread, before the game reads the picture
 void roundtrip_frame_end(void);       // drawing thread
+void roundtrip_small_off(const char* why);   // any thread: the scene is drawn whole again, until somebody switches
 void roundtrip_resize(void);          // any thread
 void roundtrip_compare(void);         // compares the picture before and after, in the next frame
 // For the menu, all from the drawing thread.
 typedef struct {
     int on, ready, came_back;          // came_back: this frame did
+    const char* no_small;              // why the scene is not drawn small, NULL when nothing is wrong
     const char* why;                   // it was given up, NULL when somebody switched it off
     float exposure;
     double wait_ms, helper_ms;         // of this frame

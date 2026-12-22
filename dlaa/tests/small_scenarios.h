@@ -1,0 +1,326 @@
+// Scenarios for the scene drawn small (game/small_scene.c, camera.c), part of game_standin.c. The
+// stand-in does what the game does: it draws with the rectangle that is in the view at that moment, in
+// the upper left corner of full-size textures. What is outside the corner is poison.
+#pragma once
+
+static struct {
+    ID3D11Texture2D *shafts, *read_shafts, *read_depth;
+    ID3D11ShaderResourceView* shafts_view;
+    game_state tone;
+    float *color, *depth;
+    int w, h;                    // the corner of this frame
+    int restored;                // at the draw of the insert point the view had its whole rectangle
+    int whole, broken;           // frames
+    int no_insert_point, other_function, no_depth;
+    double off;                  // worst difference in the colour, away from the edges
+} sm;
+
+static int view_is(const shot* p, int w, int h)
+{
+    const float *f = (const float*)(p->view + 0x34), *s = (const float*)(p->view + 0x4F0);
+    const int* n = (const int*)(p->view + 0x54);
+    float x = (float)w / p->e.w / 2, y = (float)h / p->e.h / 2;
+    return f[0] == 0 && f[1] == 0 && f[2] == w && f[3] == h && n[0] == 0 && n[1] == 0 && n[2] == w && n[3] == h &&
+           p->renderer->width == w && p->renderer->height == h && fabs(s[0] - x) < 1e-6 && fabs(s[1] + y) < 1e-6 &&
+           fabs(s[2] - y) < 1e-6 && fabs(s[3] - x) < 1e-6;
+}
+static int view_is_whole(const shot* p) { return view_is(p, (int)p->e.w, (int)p->e.h) && !memcmp(p->view + 0x4F0, p->source + 0x4F0, 16); }
+
+// The picture: red grows to the right, green down. The depth says which pixel it is.
+static void small_draw(scene* s)
+{
+    const int* n = (const int*)(cam.now->view + 0x5C);
+    double jx = cam.now->jitter[0], jy = cam.now->jitter[1];
+    int x, y, w = n[0], h = n[1], W = (int)s->w;
+    sm.w = w; sm.h = h;
+    for (y = 0; y < (int)s->h; y++) for (x = 0; x < W; x++) {
+        unsigned short* c = rt.pixels + (y * W + x) * 4;
+        int in = x < w && y < h;
+        double u = (x + 0.5 - jx) / w, v = (y + 0.5 - jy) / h;
+        c[0] = to_half(in ? (float)u : 1000); c[1] = to_half(in ? (float)v : 1000);
+        c[2] = to_half(in ? (float)(u * v) : 1000); c[3] = to_half(1);
+        sm.depth[y * W + x] = in ? (float)(y * w + x) / (w * h) : 7;
+    }
+    ID3D11DeviceContext_UpdateSubresource(s->ctx, (ID3D11Resource*)s->hdrCopy, 0, NULL, rt.pixels, s->w * 8, 0);
+    ID3D11DeviceContext_UpdateSubresource(s->ctx, (ID3D11Resource*)rt.depth, 0, NULL, sm.depth, s->w * 4, 0);
+    {
+        // Light shafts, a quarter of it.
+        int qw = W / 4, qh = (int)s->h / 4, cw = w / 4, ch = h / 4;
+        unsigned short* q = (unsigned short*)malloc((size_t)qw * qh * 8);
+        for (y = 0; y < qh; y++) for (x = 0; x < qw; x++) {
+            int in = x < cw && y < ch;
+            q[(y * qw + x) * 4] = (unsigned short)(in ? 20000 + 20000 * (x + 0.5) / cw : 65535);
+            q[(y * qw + x) * 4 + 1] = (unsigned short)(in ? 20000 + 20000 * (y + 0.5) / ch : 65535);
+            q[(y * qw + x) * 4 + 2] = q[(y * qw + x) * 4 + 3] = 9;
+        }
+        ID3D11DeviceContext_UpdateSubresource(s->ctx, (ID3D11Resource*)sm.shafts, 0, NULL, q, (UINT)qw * 8, 0);
+        free(q);
+    }
+    bind_view(cam.now->view);
+    ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &s->hdr, s->dsv);
+    GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&rt.other + 8);
+    GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+}
+
+static void small_seen(void) { sm.restored = view_is_whole(cam.now); }
+
+static int depth_whole(scene* s)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    int x, y, wrong = 0;
+    double sx = (double)sm.w / s->w, sy = (double)sm.h / s->h;
+    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)sm.read_depth, (ID3D11Resource*)rt.depth);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)sm.read_depth, 0, D3D11_MAP_READ, 0, &m))) return 0;
+    for (y = 0; y < (int)s->h; y++) for (x = 0; x < (int)s->w; x++) {
+        double at = ((const float*)((const char*)m.pData + y * m.RowPitch))[x] * sm.w * sm.h;
+        int id = (int)(at + 0.5), gx = id % sm.w, gy = id / sm.w;
+        double px = max(0.5, min(sm.w - 0.5, (x + 0.5) * sx + cam.now->jitter[0])), py = max(0.5, min(sm.h - 0.5, (y + 0.5) * sy + cam.now->jitter[1]));
+        // A real depth of one pixel, never a mix, and the pixel that is there.
+        wrong += fabs(at - id) > 0.02 || fabs(gx + 0.5 - px) > 0.502 || fabs(gy + 0.5 - py) > 0.502;
+    }
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)sm.read_depth, 0);
+    return !wrong;
+}
+
+static int color_whole(scene* s)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    int x, y, W = (int)s->w, H = (int)s->h;
+    double edge = 0, off = 0;
+    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)rt.read, (ID3D11Resource*)s->hdrCopy);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) return 0;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+        const unsigned short* c = (const unsigned short*)((const char*)m.pData + y * m.RowPitch) + x * 4;
+        double want[3], d;
+        int i;
+        want[0] = (x + 0.5) / W; want[1] = (y + 0.5) / H; want[2] = want[0] * want[1];
+        for (i = 0; i < 3; i++) {
+            d = fabs(from_half(c[i]) - want[i]);
+            edge = max(edge, d);
+            // The rounding of 16-bit floats, going in and coming out, grows with the value.
+            if (x > 3 && y > 3 && x < W - 4 && y < H - 4) off = max(off, d - want[i] / 500);
+        }
+    }
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
+    sm.off = max(sm.off, off);
+    // Half a pixel of the corner is 0.0012.
+    return off < 0.0002 && edge < 0.005;
+}
+
+static int shafts_whole(scene* s)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    int x, y, W = (int)s->w / 4, H = (int)s->h / 4;
+    double worst = 0;
+    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)sm.read_shafts, (ID3D11Resource*)sm.shafts);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)sm.read_shafts, 0, D3D11_MAP_READ, 0, &m))) return 0;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+        const unsigned short* c = (const unsigned short*)((const char*)m.pData + y * m.RowPitch) + x * 4;
+        worst = max(worst, max(fabs(c[0] - 20000 - 20000 * (x + 0.5) / W), fabs(c[1] - 20000 - 20000 * (y + 0.5) / H)));
+    }
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)sm.read_shafts, 0);
+    return worst < 200;          // half a pixel at the edge
+}
+
+// The insert point, and later tone mapping, which reads the light shafts.
+static __declspec(noinline) void small_part(scene* s)
+{
+    ID3D11ShaderResourceView *none = NULL, *depth = rt.view[1];
+    volatile uintptr_t return_to[8] = { 0 };
+    if (sm.other_function) return_to[3] = (uintptr_t)game_at(0x2EF379);
+    if (sm.no_insert_point) { small_draw(s); return; }
+    if (sm.no_depth) rt.view[1] = rt.view[0];
+    rt_part(s);
+    rt.view[1] = depth;
+    ID3D11DeviceContext_PSSetShaderResources(s->ctx, 4, 1, &sm.shafts_view);
+    GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&sm.tone + 8);
+    look(s->ctx, &g_before);
+    g_atDraw = at_draw;
+    rt.seen = NULL;
+    GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    rt.seen = small_seen;
+    g_atDraw = NULL;
+    if (memcmp(&g_before, &g_seen, sizeof g_before)) rt.same_state = 0;
+    ID3D11DeviceContext_PSSetShaderResources(s->ctx, 4, 1, &none);
+    if (return_to[3] == 1) printf(" ");
+}
+
+// Returns what is on the back buffer: the HUD's part, which has nothing to do with the scene here.
+static UINT small_frame(scene* s, shot* p)
+{
+    UINT hud, n;
+    int good;
+    cam.now = p;
+    sm.restored = 0;
+    frame(s, 1, &hud);
+    n = cam_last(&cam.message);
+    cam.sent = n != cam.back;
+    cam.back = n;
+    good = sm.restored && view_is_whole(p) && color_whole(s) && depth_whole(s) && shafts_whole(s);
+    if (good) sm.whole++; else sm.broken++;
+    return hud;
+}
+
+static void small_ini(int bypass, const char* dlaa)
+{
+    char text[256];
+    unsigned long long hash = 14695981039346656037ull;
+    ID3DBlob* b = compile("psTone", "ps_5_0");
+    const unsigned char* p = (const unsigned char*)ID3D10Blob_GetBufferPointer(b);
+    SIZE_T n;
+    for (n = ID3D10Blob_GetBufferSize(b); n--; p++) hash = (hash ^ *p) * 1099511628211ull;
+    ID3D10Blob_Release(b);
+    sprintf_s(text, sizeof text, "light_shafts_shader=%016llx\n%s", hash, dlaa);
+    cam_ini(bypass, text);
+}
+
+static void small_open(scene* s, UINT w, UINT h)
+{
+    D3D11_TEXTURE2D_DESC d = { w / 4, h / 4, 1, 1, DXGI_FORMAT_R16G16B16A16_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+    cam_scene(s, w, h);
+    ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &sm.shafts);
+    ID3D11Device_CreateShaderResourceView(s->dev, (ID3D11Resource*)sm.shafts, NULL, &sm.shafts_view);
+    d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &sm.read_shafts);
+    d.Width = w; d.Height = h; d.Format = DXGI_FORMAT_R32_FLOAT;
+    ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &sm.read_depth);
+    sm.depth = (float*)malloc((size_t)w * h * 4);
+    sm.tone.vs = s->vsQuad;
+    sm.tone.ps = s->psTone;
+    rt.camera = small_draw;
+    rt.seen = small_seen;
+    s->before_tone = small_part;
+}
+
+static void small_close(scene* s)
+{
+    int i;
+    rt_switch(2);
+    for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth);
+    cam_close(s);
+}
+
+static int is_small(const shot* p, int w, int h) { return view_is(p, w, h); }
+
+// Some frames as the game makes them, the views two frames ahead. Returns how many of them were small.
+static int small_run(scene* s, eye e, int frames, int w, int h, UINT hud)
+{
+    static shot* queue[2];
+    int i, n = 0;
+    for (i = 0; i < 2; i++) queue[i] = next_shot(e);
+    for (i = 0; i < frames; i++) {
+        shot* p = queue[i % 2];
+        queue[i % 2] = next_shot(e);
+        n += is_small(p, w, h);
+        if (hud != small_frame(s, p) && hud) sm.broken++;
+        if (*(float*)(p->source + 0x3C) != (float)e.w || *(int*)(p->source + 0x5C) != (int)e.w) sm.broken++;
+    }
+    // The two that are still on their way.
+    for (i = 0; i < 2; i++) { n += is_small(queue[i], w, h); if (hud != small_frame(s, queue[i]) && hud) sm.broken++; }
+    return n;
+}
+
+static int all_whole(void) { int ok = sm.whole && !sm.broken && rt.same_state; sm.whole = sm.broken = 0; return ok; }
+
+// [dlaa] small_scene=1: no helper, no jitter, only the stretch.
+static int small_plain(void)
+{
+    enum { W = 640, H = 360, SMALL_W = 428, SMALL_H = 240 };
+    scene s;
+    eye e = look_from(500, 100, 0, 0.4, 0.1, 82, W, H);
+    shot *a, *b;
+    UINT hud;
+    int i, n;
+    game_build();
+    small_ini(1, "small_scene=1");
+    load_plugin();
+    small_open(&s, W, H);
+    a = next_shot(e);
+    hud = small_frame(&s, a);
+    a = next_shot(e);
+    check("the first views are whole", view_is_whole(a));
+    hud = small_frame(&s, a);
+    check("a view after a frame that reached the insert point is small", is_small(next_shot(e), SMALL_W, SMALL_H) && log_has("small scene: 428x240 for 640x360"));
+    sm.whole = sm.broken = 0;
+    n = small_run(&s, e, 40, SMALL_W, SMALL_H, hud);
+    printf("        %d of 42 views small, colour wrong by at most %.5f away from the edges\n", n, sm.off);
+    check("40 frames: view restored before the draw; colour, depth and light shafts whole; HUD and context untouched", n == 42 && all_whole());
+    check("the game's own view is untouched and there is no jitter and no helper", !has_jitter(cam.now) && !log_has("helper: started") && rt_state() == RT_IDLE);
+
+    {
+        D3D11_QUERY_DESC q = { D3D11_QUERY_OCCLUSION_PREDICATE, 0 };
+        ID3D11Device_CreatePredicate(s.dev, &q, &rt.predicate);
+        ID3D11DeviceContext_Begin(s.ctx, (ID3D11Asynchronous*)rt.predicate);
+        ID3D11DeviceContext_End(s.ctx, (ID3D11Asynchronous*)rt.predicate);
+    }
+    small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+    check("the same while the game's draws are predicated", all_whole());
+    DROP(rt.predicate);
+
+    // Switched off with two small views on their way, both ways.
+    for (i = 0; i <= 2; i += 2) {
+        a = next_shot(e); b = next_shot(e);
+        n = is_small(a, SMALL_W, SMALL_H) && is_small(b, SMALL_W, SMALL_H);
+        rt_switch(i);
+        small_frame(&s, a); small_frame(&s, b);
+        n &= view_is_whole(next_shot(e)) && small_run(&s, e, 8, SMALL_W, SMALL_H, hud) == 0;
+        check(i ? "switched off for good: the small ones are finished, new ones are whole" : "switched off: the small ones are finished, new ones are whole", n && all_whole());
+        rt_switch(1);
+        small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+        check("switched on again", is_small(next_shot(e), SMALL_W, SMALL_H) && all_whole());
+    }
+
+    // A frame that does not come by the insert point.
+    a = next_shot(e); b = next_shot(e);
+    sm.no_insert_point = 1;
+    small_frame(&s, a);
+    sm.no_insert_point = 0;
+    sm.whole = sm.broken = 0;
+    small_frame(&s, b);
+    n = small_run(&s, e, 8, SMALL_W, SMALL_H, hud);
+    check("the insert point is missed once: off, with a line in the log; the next small view is still finished",
+          !n && log_count("small scene: off, the scene did not come by the insert point") == 1 && all_whole());
+    rt_switch(1);
+
+    small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+    a = next_shot(e);
+    sm.other_function = 1;
+    small_frame(&s, a);
+    sm.other_function = 0;
+    check("the third bloom function: off, with a line in the log", view_is_whole(next_shot(e)) && all_whole() &&
+          log_has("small scene: off, the game uses another function for bloom"));
+    rt_switch(1);
+
+    small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+    a = next_shot(e); b = next_shot(e);
+    sm.no_depth = 1;
+    small_frame(&s, a);
+    n = view_is_whole(a) && sm.restored;
+    sm.no_depth = 0;
+    sm.whole = sm.broken = 0;
+    small_frame(&s, b);
+    check("textures of another kind: the rectangle is restored all the same, and off", n && view_is_whole(next_shot(e)) && all_whole() &&
+          log_has("small scene: off, the scene's colour or depth is not as expected"));
+    rt_switch(1);
+
+    // Somebody else has changed the renderer's size: hands off.
+    small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+    a = next_shot(e);
+    a->renderer->width = 5;
+    small_frame(&s, a);
+    check("a view that somebody changed is not written to", a->renderer->width == 5 && log_has("small scene: off, the view that was drawn small"));
+    rt_switch(1);
+    small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+    {
+        shot p;
+        game_family f;
+        fill_view(p.source, &e);
+        ((float*)(p.source + 0x4F0))[0] = 0.25f;
+        f.view = p.source;
+        p.renderer = (game_scene_renderer*)SCENE_CALL(&g_sceneRenderer[g_viewsMade % 4], NULL, &f, (void*)0x1234, 0);
+        check("the scene's textures larger than the screen: nothing is made small, and the log says so", !memcmp(p.renderer->views, p.source, 0x6D0) && log_has("small scene: off, the view or the size"));
+    }
+    small_close(&s);
+    return g_failed;
+}

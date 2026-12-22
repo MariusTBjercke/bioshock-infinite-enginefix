@@ -78,6 +78,7 @@ static struct {
     ID3D11Predicate* predicate;
     unsigned short* pixels;                // what the game drew: other bits in every frame
     void (*camera)(scene* s);              // dlaa_scenarios.h: the camera, depth and stencil
+    void (*seen)(void);                    // small_scenarios.h: at the draw of the insert point
     int up, exact, wrong, same_state, frames, tamper;
     double longest;                        // time in the hook, ms
 } rt;
@@ -120,7 +121,7 @@ static void look(ID3D11DeviceContext* c, context_state* o)
     drop_all(&o->ib, 1); drop_all(o->vscb, 14); drop_all(o->pscb, 14); drop_all(o->sampler, 16); drop_all(&o->blend, 4);
 }
 
-static void at_draw(void) { look(g_scene->ctx, &g_seen); }
+static void at_draw(void) { look(g_scene->ctx, &g_seen); if (rt.seen) rt.seen(); }
 
 // Another program's hook on CopyResource, which spoils one pixel of what comes back.
 typedef void (STDMETHODCALLTYPE *copy_t)(ID3D11DeviceContext*, ID3D11Resource*, ID3D11Resource*);

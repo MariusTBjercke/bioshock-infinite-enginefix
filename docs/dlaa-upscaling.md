@@ -1,0 +1,215 @@
+# DLSS Quality: a smaller scene, a full-size picture
+
+How the game can draw its scene at 2560x1440 and still give a 3840x2160 picture with a sharp HUD. Read from
+the code of Steam build 26635214 and from the frame traces in [dlaa-frame.md](dlaa-frame.md) ("row" = its
+table of passes). Matrices and view offsets: [dlaa-view-matrices.md](dlaa-view-matrices.md). All addresses are
+RVAs. Built in `dlaa/game` and tested in the stand-in; no frame of the real game has been drawn this way yet.
+
+**Confirmed** = read in the code or in a trace; **likely** = one step is assumed; **not known** = to be tested.
+
+## Summary and recommendation
+
+**Leave `ScreenPercentage` at 100. Make only the renderer's own copy of the view smaller, and put it back at our
+insert point.**
+
+1. Game thread, where `camera.c` already adds the jitter (after the renderer's constructor): write the
+   rectangle 0,0 2560x1440 into the renderer's view. Rows 1 to 19 then draw in the top left corner of the
+   full-size targets.
+2. Drawing thread, at the present insert point (before the first draw with `554103251cc8923d`): DLSS makes
+   3840x2160 out of that corner, into the scene colour copy. The depth copy and the light shafts are stretched
+   to full size.
+3. Same place: write the full rectangle back into the view. Rows 20 to 27 read it after that point
+   (**confirmed** for bloom, depth of field and tone mapping), so they work as they do today.
+4. A texture bias of about -0.58 from the start of the scene to the insert point.
+
+The game's own scaling is never "on", so the HUD, menus, picking, reflections and scene captures do not
+change, the game's own upscale does not run, and no game setting or restart is needed.
+
+The main risk is step 1: whether every pass before the insert point respects the rectangle. The game has the
+same rectangle in its own `ScreenPercentage` feature, so it should (**likely**). Section 5 has a small test
+without DLSS that shows it.
+
+## 1. What `ScreenPercentage` does
+
+| Fact | Where | |
+|---|---|---|
+| Size = size * percent / 100, cut to a whole number, at least 1. 66.67 gives 2560x1440; 66.66 gives 2559x1439 | `0x36C5C0` | confirmed |
+| Position = half of what was cut off: 640,360 in the **game thread's** view | `0x36C5C0` | confirmed |
+| The renderer subtracts the smallest position of all views, so its rectangle starts at **0,0** | `0x4953A9` to `0x4955B3` | confirmed |
+| Only player views: one caller, in CalcSceneView. Reflections and scene captures make their view without it | `0x3E3F2D` | confirmed |
+| Read again every frame, so a plugin could change it while playing. No code writes the value directly | `0x13191F0` | confirmed |
+| Skipped while the setting at `0x131929C` is not 0 | `0x36C5C0` | confirmed |
+| The HUD gets the full rectangle by the inverse sum | `0x374480`, called at `0x3EADC0` | confirmed |
+| "The game's scaling is on": `UpscaleScreenPercentage`, under 100, `0x131929C` is 0. Turns on the upscale at the end | `0x365FC0`, `0x4B6A90` | confirmed |
+
+**This corrects two documents:** section 6 of `dlaa-view-matrices.md` and section 11 of `dlaa-frame.md` say that
+the smaller rectangle is centred. That is true for the game thread only.
+
+### The view with 2560x1440
+
+| View offset | What | Full | Small |
+|---|---|---|---|
+| `+0x34`, `+0x38` | X, Y (float) | 0, 0 | 0, 0 |
+| `+0x3C`, `+0x40` | width, height (float) | 3840, 2160 | 2560, 1440 |
+| `+0x54`, `+0x58` | X, Y (int) | 0, 0 | 0, 0 |
+| `+0x5C`, `+0x60` | width, height (int) | 3840, 2160 | 2560, 1440 |
+| `+0x4F0` | ScreenPositionScaleBias (4 floats) | 0.5, -0.5, 0.5, 0.5 | 0.3333, -0.3333, 0.3333, 0.3333 |
+
+The renderer itself has the size of all its views at `+0xB0` and `+0xB4` (int). It is the rectangle for copies of
+colour and depth before the insert point (`0x4CAD11`, `0x4CAF30`, `0x4CC9F5`, `0x4CD123`, `0x4CFB1C`). Give it
+2560, 1440 too, so that everything is as the game's own feature makes it.
+
+With W, H the rectangle and BW, BH the target: `+0x4F0` = W/BW/2, -H/BH/2, H/BH/2, W/BW/2. The bias the code adds
+is 0 in Direct3D 11.
+
+- **Projection and all matrices stay the same**: they do not hold the rectangle, and the shape is still 16:9
+  (**confirmed**).
+- **Jitter** in clip space becomes `2*dx/2560` and `2*dy/1440`.
+- `+0x3C` also goes into a size on screen at `0x4A189A`; the smaller number is right there.
+- Level of detail and texture streaming use the game thread's view (**likely**), which stays full size.
+
+## 2. Passes after the insert point
+
+"Rectangle" is the view's, read after our insert point in all cases marked confirmed.
+
+| Row | Pass | Code | Reads | What it needs |
+|---|---|---|---|---|
+| 20 | Half-size picture for bloom | `0x4AE310` | whole colour and depth copy, **no rectangle** (confirmed) | full-size colour and depth |
+| 21 | Depth of field | `0x2F0090` | whole textures by pixel number; sizes from the targets (confirmed in the traces, likely in the code) | full-size colour and depth |
+| 22 | Bloom gather and blur | `0x2EFAC0`, `0x4B9850` | half-size picture; position and size of the rectangle / 4 (confirmed) | rectangle back to full |
+| 23 | Tone mapping | `0x3698F0`, `0x36A500` | colour, bloom, light shafts; quad and texture positions from the rectangle (confirmed) | rectangle back; light shafts at full scale |
+| 24, 26 | Bloom, SSGI, SMAA of Advanced Configurator | the mod | whole textures; SSGI also the depth copy | full-size colour and depth |
+| 25 | FXAA | `0x2EEE80` (likely) | tone-mapped picture, rectangle | rectangle back |
+| 27 | HUD | | nothing of this | nothing |
+
+A third version of the post-process function, `0x2EF2C0`, reads the rectangle **before** its bloom source
+(`0x2EF323`, its call of `0x4AE310` returns to `0x2EF379`). It is only named in a table at `0xF05ABC`. None of
+its use is seen in the traces as far as is known; if it runs, the width of its bloom is wrong. The plugin looks
+for that return address on the stack and then stops drawing small.
+
+**Three things have to be full size before the first draw goes on:**
+
+1. **Scene colour copy** (RGBA16F): the DLSS result.
+2. **Depth copy** (R32F, 3840x2160): the corner stretched by nearest pixel. Never blend depth. The game writes it
+   again every frame, so it can be overwritten (**confirmed**).
+3. **Light shafts** (RGBA16, 960x540). `0x4CCAA0` draws them in rectangle / 4 = 640x360 (**confirmed**), but tone
+   mapping reads the full 960x540 once the rectangle is back. Stretch 640x360 to 960x540, smoothly. Only when the
+   bound texture is 960x540: without shafts it is 1x1. It is not bound yet at the insert point; it is known at the
+   tone mapping draw (`4ab9826300c38429`, texture 4), so do it there.
+
+Each is drawn to a texture of our own first, then copied over the game's.
+
+## 3. Choices
+
+| | (a) `ScreenPercentage` 66.67, rectangle restored at the insert point | (b) DLSS after tone mapping, instead of `0x4B6A90` | **(c) Only the renderer's view** |
+|---|---|---|---|
+| Input for DLSS | linear HDR | 8 bits, graded | linear HDR |
+| Bloom, depth of field | from the finished picture | from the picture with jitter and noise | from the finished picture |
+| Game's own upscale | on; must be stopped or it stretches a full picture again | replaced | never on |
+| Where tone mapping draws | a texture, not the back buffer path (`0x365FC0` is true) | same | as today |
+| HUD, picking | through the game's inverse sum | same | untouched |
+| Switching | a value the game thread reads in several places in one frame | same | one place per frame, ours |
+| New hooks | one or more | one, and finding depth and motion again | none for the picture; the bias needs a small patch |
+
+**(c) is recommended.** (a) with one change is not enough: the test at `0x365FC0` also decides the path in
+post-processing and the last copy. (b) stays as the way out if passes before the insert point turn out fine
+and bloom or depth of field do not.
+
+### Risks of (c)
+
+| Risk | How likely | What to do |
+|---|---|---|
+| A pass before the insert point ignores the rectangle | low; most read it or `+0xB0` | first small step, section 5 |
+| **A frame without a DLSS result** (time limit, helper gone, unknown camera) would be a small picture in a corner | certain to happen now and then | always have a plain stretch of colour ready; it must not need the helper |
+| The insert point is missed, for example with bloom off | not known | shrink only after a frame that reached it; stop after one miss. The view is **not** written at the end of the frame, because the renderer is probably deleted by then |
+| VBAO of Advanced Configurator assumes a full-size picture: its radius is likely wrong by 1.5 | likely | compare with VBAO off |
+| SSGI, SMAA, FXAA | low | off, as for DLAA |
+| Pixels just outside the corner are old and can be blended in at its right and bottom edge | low | look at those edges |
+| More than one view, or a view that does not start at 0,0 | not seen | refuse, as `camera.c` does now |
+
+## 4. Texture bias
+
+2560/3840 needs log2(2/3) = **-0.585**. Without it textures are as soft as at 1440p.
+
+- The game's Direct3D 11 renderer has **a global bias**: a float at `0x131E168`, added in the four functions
+  that set a texture with its sampler. It is there for screenshots made of tiles and is 0 otherwise (**confirmed**).
+- Table slot `+0x168`, `0x651CA0`, sets a texture for the pixel shader. In the code searched all 203 direct calls
+  of the renderer come through this one of the four (**confirmed**).
+- `0x6493A0` makes a copy of the sampler with this bias and keeps it for the next time. It **replaces** the
+  sampler's own bias, and only when the sum is not 0 (**confirmed**).
+- **Do not write to `0x131E168`.** The game thread sets it to 0 in every frame (`0x3A64FE`), while the other thread
+  draws.
+
+**Way to do it:** let the instruction in `0x651CA0` read a float of our own.
+
+| RVA | Bytes now | Change |
+|---|---|---|
+| `0x651CB0` | `F3 0F 10 05 68 E1 71 01` (movss xmm0, [0x131E168]; the address moves with the exe) | the last four bytes: address of our float |
+
+Our float is written on the drawing thread only: -0.585 when the main view is first bound, 0 at the insert point
+and at the end of the frame. Post-processing, the HUD and scene captures drawn before the view then keep 0. Textures with one level
+(shadow maps, screen pictures) do not change with a bias. Give the value a line in the ini: some prefer a
+little more or less.
+
+Not known: whether any world texture goes another way (slot `+0x144` sets one without bias), and whether cube
+maps for reflections become too sharp. NVIDIA's guide advises a stronger bias than this for DLSS (from memory, to be
+checked); start with -0.585.
+
+## 5. Our own parts
+
+| Part | Now | For Quality |
+|---|---|---|
+| `camera.c` | demands view size = back buffer | keep that test for the game's values; then write the small rectangle, `+0x4F0`, `+0xB0`/`+0xB4`; jitter and `width`/`height` in render pixels |
+| Jitter | 16 positions | 8 * 1.5 * 1.5 = **18** |
+| `insert_point.c` | colour and depth must be back buffer size | still true: the targets are full size |
+| `configure()` | one size for four textures | colour, depth, motion 2560x1440; output 3840x2160; `output_width`, `output_height`, `quality` = 2. The protocol (version 3) has them, and the bench has run it |
+| Copies in | CopyResource | CopySubresourceRegion with the box 0,0 to 2560,1440. No offset, since the corner is 0,0 |
+| `motion.hlsl`, `characters.c` | `Size` = view | the same code with 2560x1440; the viewport follows `Size`. Reads depth and stencil by pixel, which fits |
+| Motion scale | 1, 1 | 1, 1 (render pixels) |
+| Exposure | from the game | the same |
+| New | | stretch for colour (way out), depth and light shafts; restore of the rectangle; texture bias |
+| Switching DLAA / Quality | | new CONFIGURE and no history; shrink first when the session is ready |
+
+GPU memory for the shared textures falls: about 125 MB instead of 199 MB, plus some 100 MB for our own full-size
+textures if the plain stretch keeps one of each.
+
+**Order inside the insert point:** copy the corner; motion; helper; wait; result to the colour copy (or the plain
+stretch); depth stretch; restore the rectangle; bias to 0. The rectangle must be restored **on every way out**.
+
+### First small step, without DLSS
+
+The test setting `[dlaa] small_scene=1` (`camera.c`, `insert_point.c`, `small_scene.c`):
+
+1. shrinks the renderer's view (section 1),
+2. at the insert point stretches colour (smooth) and depth (nearest), then restores the rectangle,
+3. stretches the light shafts at the tone mapping draw,
+4. no jitter, no helper, no bias.
+
+It switches itself off, with one line `small scene: off, ...` in the log, when the view or the targets are not
+full size, the insert point is missed, the textures there are of another kind, the view is not where it was, or
+the third post-process function runs. The key `*` tries again.
+
+It is right when the picture is whole, only softer, with a sharp HUD and correct bloom and blur. This answers
+nearly all open questions, and the stretch is needed later anyway.
+
+**Trace for it:** one press of Scroll Lock with `frames=1`, `pictures=1`, `pictures_max=200`, **outdoors
+looking towards the sun** (light shafts, water or glass, a character), weapon in hand. A second press aiming the
+weapon shows depth of field. No trace is needed before the step is built.
+
+Look for: viewports 2560x1440 in rows 2 to 17, 640x360 in row 15 and full size from row 20; colour and depth copies
+that hold the whole corner; shadows and lights that fit the objects.
+
+Then: DLSS with 18 jitter positions, light shafts, texture bias, and last a switch in the panel. Performance
+(1920x1080) needs only other numbers: 32 positions, bias -1, quality 0.
+
+## Open questions
+
+1. Do all passes before the insert point respect the rectangle, above all light volumes, shadow projection,
+   distortion, VBAO and the wipe in row 16?
+2. Which of the three post-process functions runs, and does any setting choose `0x2EF2C0`?
+3. Does a scene without bloom reach the insert point?
+4. ~~Does the size of the scene targets follow `+0xB0`?~~ **No** (**confirmed**). The size (`0x11952A4`) is set by
+   `0x4D45E0`, called only with the viewport's size (`0x345310`) and from places that take the larger of the old
+   size and the family's render target (`0x4A3360`, `0x4CA120`, `0x4B57D0`, `0x4C9CE8`).
+5. Does the bias reach all world textures (look at a floor far away)?
+6. Cost: the scene should need less than half of the pixels, but shadows and the passes from row 20 cost the same.

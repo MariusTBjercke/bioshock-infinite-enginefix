@@ -27,6 +27,8 @@ typedef struct {
     int characters;      // motion of their own for animated characters
     int show_motion;     // the motion vectors instead of the picture
     float fixed_jitter[2];   // pixels, instead of the usual jitter
+    int small_scene;     // the scene is drawn small and stretched, without DLSS
+    uint64_t shafts_shader;   // [dlaa] light_shafts_shader: tone mapping, which reads the light shafts
     int preset;          // 11 is K
     float exposure;      // [dlaa] exposure, given to DLSS; below 1 small lamps keep more light
     int exposure_key;    // [dlaa] exposure_key

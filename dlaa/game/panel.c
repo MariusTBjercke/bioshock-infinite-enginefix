@@ -113,6 +113,7 @@ static void write(text_span* s, const roundtrip_state_now* r)
     char text[64];
     row(s, ROW_DLAA, "DLAA", !r->on ? "OFF" : r->ready ? "ON" : "starting...");
     if (!r->on && r->why) span_printf(s, "     %s\n", r->why);
+    if (r->on && r->no_small) span_printf(s, "     The scene is not drawn small: %s\n", r->no_small);
     sprintf_s(text, sizeof text, r->exposure == 1 ? "as DLSS makes them" : "brighter (%g)", r->exposure);
     row(s, ROW_LAMPS, "Small lamps", text);
     if (!g_open) return;

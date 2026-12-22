@@ -21,6 +21,7 @@
 #include "helper_client.h"
 #include "motion_pass.h"
 #include "picture_compare.h"
+#include "small_scene.h"
 #include "trace.h"
 #include <d3d11_4.h>
 #include <stdlib.h>
@@ -72,6 +73,9 @@ static UINT g_backCount;
 static float g_exposure;
 static double g_waited, g_helperMs;  // of the last frame that came back
 static const char* volatile g_gaveUp;   // why, NULL when it was the key
+static UINT g_small[2];              // the size small views got last
+static const char* volatile g_noSmall;  // why not any more, until somebody switches
+static int g_planned;                // this frame asked for small views
 
 // How a session ends: try again after a pause (a limited number of times), start anew at once
 // because the game changed something, or stay off until the key is pressed.
@@ -115,6 +119,7 @@ static void leave(const char* why, int kind)
     g_closeKind = kind;
     g_state = CLOSING;
     camera_jitter(0);
+    camera_scene(0, 0);
     SetEvent(g_wake);
 }
 
@@ -576,17 +581,66 @@ static void one_frame(session* s, const scene_inputs* in)
     }
 }
 
+// ---- the scene drawn small ----------------------------------------------
+
+// The size for the scene behind a picture of this size. Multiples of four, because the game divides it.
+static void size_of_scene(UINT width, UINT height, UINT out[2])
+{
+    out[0] = (UINT)(width / 1.5 / 4 + 0.5) * 4;
+    out[1] = (UINT)(height / 1.5 / 4 + 0.5) * 4;
+}
+
+void roundtrip_small_off(const char* why)
+{
+    camera_scene(0, 0);
+    if (InterlockedCompareExchangePointer((void* volatile*)&g_noSmall, (void*)why, NULL)) return;
+    logf_("small scene: off, %s", why);
+}
+
+// With the lock held, in a frame that got here with everything as it should be: may the next views be made small?
+static void plan_next(const scene_inputs* in)
+{
+    UINT size[2] = { 0, 0 };
+    camera now;
+    int cut, wanted = g_on && !g_noSmall && g_cfg.small_scene && camera_current(&now, &cut);
+    if (wanted) {
+        size_of_scene(in->width, in->height, size);
+        if (!small_scene_open(in->device, in->width, in->height)) {
+            roundtrip_small_off("the textures for it cannot be made");
+            size[0] = size[1] = 0;
+        }
+    }
+    if (size[0] && (size[0] != g_small[0] || size[1] != g_small[1])) logf_("small scene: %ux%u for %ux%u", size[0], size[1], in->width, in->height);
+    if (size[0]) memcpy(g_small, size, sizeof size);
+    camera_scene(size[0], size[1]);
+    g_planned = size[0] != 0;
+}
+
+// Makes the picture and the depth whole.
+static void make_whole(const scene_inputs* in)
+{
+    UINT width, height;
+    float jitter[2];
+    if (!camera_small(&width, &height, jitter)) return;
+    if (!small_scene_stretch(in, in->color_view, width, height, jitter)) roundtrip_small_off("the picture cannot be stretched");
+}
+
 void roundtrip_frame(const scene_inputs* in)
 {
     if (!roundtrip_wanted()) return;
     EnterCriticalSection(&g_lock);
     __try {
-        if (g_state == IDLE) {
+        if (g_cfg.small_scene) { }          // no helper
+        else if (g_state == IDLE) {
             if (g_on && GetTickCount64() >= g_notBefore) ask_for_session(in);
         }
         else if (g_state == READY) one_frame(&g_s, in);
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { leave("an exception while drawing", OFF); }
+    __try { make_whole(in); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception while stretching the picture"); }
+    __try { plan_next(in); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception while making textures"); }
     LeaveCriticalSection(&g_lock);
 }
 
@@ -602,7 +656,7 @@ void roundtrip_enable(void)
     g_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     g_on = g_enabled = g_wake != NULL;
     g_exposure = g_cfg.exposure;
-    logf_("roundtrip: on, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.runtime ? "DLAA" : "copies only", g_cfg.rt_key,
+    logf_("roundtrip: on, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.runtime ? "DLAA" : g_cfg.small_scene ? "small scene without DLSS" : "copies only", g_cfg.rt_key,
           g_cfg.rt_timeout_ms, g_cfg.rt_min_free_mb);
     if (g_cfg.camera)
         logf_("dlaa: preset %c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X)", 'A' + g_cfg.preset - 1,
@@ -616,12 +670,17 @@ void __cdecl dlaa_roundtrip_switch(int on)
     EnterCriticalSection(&g_lock);
     g_on = on == 1;
     g_gaveUp = NULL;
+    g_noSmall = NULL;
     g_failures = 0;
     g_notBefore = 0;
     camera_jitter(0);
+    camera_scene(0, 0);
     if (on == 1) forget("switched on");
     else if (g_cfg.camera && g_state == READY) g_drain = 3;
-    if (on == 2) { g_drain = 0; leave(k_switched, OFF); }
+    if (on == 2) {
+        if (!small_scene_is_open()) g_drain = 0;   // small views may be on their way
+        leave(k_switched, OFF);
+    }
     logf_("roundtrip: switched %s", on == 1 ? "on" : "off");
     LeaveCriticalSection(&g_lock);
 }
@@ -641,7 +700,7 @@ static void time_frame(void)
     static double last;
     static int was;
     double t = now_ms();
-    int is = g_cameBack ? 1 : !g_on ? 2 : 0;   // 0: starting, loading, no scene
+    int is = g_cameBack || (g_planned && g_cfg.small_scene) ? 1 : !g_on ? 2 : 0;   // 0: starting, loading, no scene
     DWORD pid = 0;
     // Behind another window everything takes longer, and nobody plays.
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -659,7 +718,8 @@ roundtrip_state_now roundtrip_look(void)
 {
     roundtrip_state_now r = { 0 };
     r.on = g_on;
-    r.ready = g_state == READY;
+    r.ready = g_state == READY || g_cfg.small_scene;
+    r.no_small = g_noSmall;
     r.came_back = g_cameBack;
     r.why = g_gaveUp;
     r.exposure = g_exposure;
@@ -679,12 +739,20 @@ void roundtrip_restart(void)
 
 void roundtrip_frame_end(void)
 {
+    UINT width, height;
+    float jitter[2];
     if (!g_enabled) return;
     time_frame();
     if (!g_cameBack) camera_jitter(0);
     g_cameBack = 0;
     characters_frame_end();
-    if (g_drain > 0) g_drain--;
+    if (camera_small(&width, &height, jitter)) roundtrip_small_off("the scene did not come by the insert point");
+    if (!g_planned) camera_scene(0, 0);
+    // One or two small views may be on their way when this stops, so the hooks stay awake for some frames.
+    if (g_planned) g_drain = 4;
+    else if (g_drain > 0) g_drain--;
+    else if (small_scene_is_open()) small_scene_close();
+    g_planned = 0;
 }
 
 void roundtrip_resize(void)

@@ -93,6 +93,10 @@ Hooked with `bypass=0` or a debug setting of `[dlaa]`, all or none, after the bu
   a scene), `0x4AB93D` and `0x3E7797` (captures), are left alone, so captures get no jitter. Shadows do not come this way.
 - The slot tells which view the drawing thread uses. It passes everything on.
 
+At the same place the renderer's copy of the view can get a smaller rectangle: `+0x3C`, `+0x40`, `+0x5C`, `+0x60`,
+`+0x4F0` in the view, `+0xB0` and `+0xB4` in the renderer. The insert point puts them back
+([dlaa-upscaling.md](dlaa-upscaling.md)).
+
 ## Constants: where the bones are read
 
 `[dlaa] characters=1` reads the renderer's own copy of the constants after a draw. Nothing is hooked for it. The code

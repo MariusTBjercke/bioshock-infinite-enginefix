@@ -13,7 +13,9 @@
 #include "game_build.h"
 #include "roundtrip.h"
 #include "shader_store.h"
+#include "small_scene.h"
 #include <d3d11.h>
+#include <intrin.h>
 #include <string.h>
 
 #pragma warning(disable: 4054)   // function pointers as void*
@@ -33,6 +35,8 @@ static draw_up_t o_draw_up;
 
 static void* g_next;           // the pixel shader above is set and has not drawn yet
 static int g_done;             // this frame has had its draw
+static int g_shafts;           // it was drawn small, and the draw that reads the light shafts is still to come
+static UINT g_small[2];
 static UINT g_width, g_height;
 static ID3D11Texture2D* g_depth_buffer;   // of this frame only: a reference would stop a resize
 static int g_looked;
@@ -92,7 +96,8 @@ static void drop_depth_buffer(void)
 
 // The bytecode behind the hash (554103251cc8923d) reads the scene from slot 0 and depth from slot 1.
 // The other slots hold leftovers of earlier draws, so nothing else is looked at.
-static void scene_ready(renderer* r, void* shader, const char* draw)
+// Returns 0 when the picture was not even looked at.
+static int scene_ready(renderer* r, void* shader, const char* draw)
 {
     static int told;
     ID3D11DeviceContext* c = r->context;
@@ -100,16 +105,18 @@ static void scene_ready(renderer* r, void* shader, const char* draw)
     ID3D11PixelShader* bound = NULL;
     D3D11_TEXTURE2D_DESC color = { 0 }, depth = { 0 };
     scene_inputs in = { 0 };
-    if (!c || !r->device || !g_width) return;
+    int good = 0;
+    if (!c || !r->device || !g_width) return 0;
     ID3D11DeviceContext_PSGetShader(c, &bound, NULL, NULL);
     if (bound) ID3D11PixelShader_Release(bound);   // compared only
-    if ((void*)bound != shader) { roundtrip_note("another program has replaced the pixel shader at the insert point"); return; }
+    if ((void*)bound != shader) { roundtrip_note("another program has replaced the pixel shader at the insert point"); return 0; }
 
     ID3D11DeviceContext_PSGetShaderResources(c, 0, 2, view);
     in.device = r->device;
     in.context = c;
     in.width = g_width;
     in.height = g_height;
+    in.color_view = view[0];
     in.depth_view = view[1];
     in.depth_buffer = g_depth_buffer;
     in.color = texture_of(view[0], &color);
@@ -124,21 +131,47 @@ static void scene_ready(renderer* r, void* shader, const char* draw)
         roundtrip_note("the scene colour does not have the expected size or format");
     else if (!in.depth || !is_plain(&depth, DXGI_FORMAT_R32_FLOAT))
         roundtrip_note("the depth copy does not have the expected size or format");
-    else roundtrip_frame(&in);
+    else { good = 1; roundtrip_frame(&in); }
     if (in.color) ID3D11Texture2D_Release(in.color);
     if (in.depth) ID3D11Texture2D_Release(in.depth);
     if (view[0]) ID3D11ShaderResourceView_Release(view[0]);
     if (view[1]) ID3D11ShaderResourceView_Release(view[1]);
     drop_depth_buffer();
+    return good;
+}
+
+// The game has three functions for this part of the frame. One of them, 0x2EF2C0, has read the view's
+// rectangle before it calls the one that draws here, so for it the rectangle comes back too late. It
+// is recognised by the place the call returns to, which is on the stack.
+#define TOO_EARLY 0x2EF379
+static int read_too_early(void)
+{
+    const uintptr_t *p = (const uintptr_t*)_AddressOfReturnAddress(), *end = (const uintptr_t*)((NT_TIB*)NtCurrentTeb())->StackBase;
+    if (end - p > 2048) end = p + 2048;
+    for (; p < end; p++) if (*p == g_base + TOO_EARLY) return 1;
+    return 0;
 }
 
 static void before_draw(renderer* r, const char* draw)
 {
     void* shader = g_next;
+    float jitter[2];
+    int good = 0;
     g_next = NULL;
+    if (g_done) {            // tone mapping
+        g_shafts = 0;
+        __try { small_scene_shafts(r->context, g_small[0], g_small[1], g_width, g_height); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception while stretching the light shafts"); }
+        return;
+    }
     g_done = 1;
-    __try { scene_ready(r, shader, draw); }
+    __try { good = scene_ready(r, shader, draw); }
     __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_note("an exception at the insert point"); }
+    // The rest of the frame works with the whole rectangle, whatever happened above.
+    g_shafts = camera_small(&g_small[0], &g_small[1], jitter);
+    if (!camera_restore()) roundtrip_small_off("the view that was drawn small is not there any more");
+    if (g_shafts && !good) roundtrip_small_off("the scene's colour or depth is not as expected");
+    if (g_shafts && read_too_early()) roundtrip_small_off("the game uses another function for bloom");
 }
 
 // ---- hooks --------------------------------------------------------------
@@ -147,9 +180,9 @@ static void before_draw(renderer* r, const char* draw)
 static void __fastcall set_state(renderer* r, void* edx, char* state)
 {
     void* shader = NULL;
-    if (state && !g_done && roundtrip_wanted()) {
+    if (state && (!g_done || g_shafts) && roundtrip_wanted()) {
         shader = *(void**)(state - 8 + 0x3C);
-        if (shader && shaders_hash(shader) != g_cfg.rt_shader) shader = NULL;
+        if (shader && shaders_hash(shader) != (g_done ? g_cfg.shafts_shader : g_cfg.rt_shader)) shader = NULL;
     }
     g_next = shader;
     // The vertex shader is at + 0x38.
@@ -175,7 +208,7 @@ static void __fastcall draw_up(renderer* r, void* edx, void* a, void* b, void* c
 void insert_point_frame_end(UINT width, UINT height)
 {
     g_next = NULL;
-    g_done = 0;
+    g_done = g_shafts = 0;
     g_width = width;
     g_height = height;
     drop_depth_buffer();

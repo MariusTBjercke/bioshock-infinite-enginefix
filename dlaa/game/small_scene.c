@@ -1,0 +1,162 @@
+// Every texture is drawn into one of our own first and then copied over the game's: the game's cannot
+// be read and written at once, and nobody promises that they can be drawn to.
+
+#include "small_scene.h"
+#include "context_state.h"
+#include "motion_pass.h"
+#include <string.h>
+// Made from small_scene.hlsl by build-game.ps1
+#include "small_scene_blend.h"
+#include "small_scene_closest.h"
+
+#define DROP(p) do { if (p) IUnknown_Release((IUnknown*)(p)); (p) = NULL; } while (0)
+
+typedef struct { float scale[2], shift[2]; int size[2], unused[2]; } corner;
+typedef struct { ID3D11Texture2D* t; ID3D11RenderTargetView* v; D3D11_TEXTURE2D_DESC d; } target;
+
+static struct {
+    ID3D11Device* device;
+    UINT width, height;
+    motion_pass pass;                  // its corner, blend, depth and raster states fit here too
+    ID3D11PixelShader *blend, *closest;
+    ID3D11Buffer* constants;
+    target color, depth, shafts;
+} g;
+
+static int make_target(target* t, UINT width, UINT height, DXGI_FORMAT format)
+{
+    D3D11_TEXTURE2D_DESC d = { 0 };
+    if (t->t && t->d.Width == width && t->d.Height == height && t->d.Format == format) return 1;
+    DROP(t->v); DROP(t->t);
+    d.Width = width; d.Height = height; d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+    d.Format = format;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    t->d = d;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(g.device, &d, NULL, &t->t)) &&
+        SUCCEEDED(ID3D11Device_CreateRenderTargetView(g.device, (ID3D11Resource*)t->t, NULL, &t->v))) return 1;
+    DROP(t->t);
+    return 0;
+}
+
+int small_scene_is_open(void) { return g.device != NULL; }
+
+void small_scene_close(void)
+{
+    DROP(g.color.v); DROP(g.color.t); DROP(g.depth.v); DROP(g.depth.t); DROP(g.shafts.v); DROP(g.shafts.t);
+    DROP(g.blend); DROP(g.closest); DROP(g.constants);
+    motion_close(&g.pass);
+    DROP(g.device);
+    memset(&g, 0, sizeof g);
+}
+
+int small_scene_open(ID3D11Device* device, UINT width, UINT height)
+{
+    D3D11_BUFFER_DESC b = { sizeof(corner), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+    if (g.device == device && g.width == width && g.height == height) return 1;
+    small_scene_close();
+    g.device = device;
+    ID3D11Device_AddRef(device);
+    g.width = width;
+    g.height = height;
+    if (motion_open(&g.pass, device) &&
+        SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_blend, sizeof k_small_scene_blend, NULL, &g.blend)) &&
+        SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_closest, sizeof k_small_scene_closest, NULL, &g.closest)) &&
+        SUCCEEDED(ID3D11Device_CreateBuffer(device, &b, NULL, &g.constants)) &&
+        make_target(&g.color, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT) &&
+        make_target(&g.depth, width, height, DXGI_FORMAT_R32_FLOAT)) return 1;
+    small_scene_close();
+    return 0;
+}
+
+static void draw(ID3D11DeviceContext* c, const target* to, ID3D11ShaderResourceView* from, ID3D11PixelShader* shader,
+                 UINT width, UINT height, const float* jitter)
+{
+    D3D11_VIEWPORT all = { 0 };
+    corner k = { 0 };
+    all.Width = (float)to->d.Width; all.Height = (float)to->d.Height; all.MaxDepth = 1;
+    k.scale[0] = width / all.Width; k.scale[1] = height / all.Height;
+    if (jitter) { k.shift[0] = jitter[0]; k.shift[1] = jitter[1]; }
+    k.size[0] = (int)width; k.size[1] = (int)height;
+    ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)g.constants, 0, NULL, &k, 0, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &to->v, NULL);
+    ID3D11DeviceContext_RSSetViewports(c, 1, &all);
+    ID3D11DeviceContext_PSSetShader(c, shader, NULL, 0);
+    ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &from);
+    ID3D11DeviceContext_Draw(c, 3, 0);
+}
+
+typedef struct { context_state state; ID3D11Predicate* predicate; BOOL value; } kept;
+
+static void begin(ID3D11DeviceContext* c, kept* k)
+{
+    static const float one[4] = { 1, 1, 1, 1 };
+    k->predicate = NULL;
+    ID3D11DeviceContext_GetPredication(c, &k->predicate, &k->value);
+    if (k->predicate) ID3D11DeviceContext_SetPredication(c, NULL, FALSE);
+    context_save(c, &k->state);
+    ID3D11DeviceContext_OMSetBlendState(c, g.pass.blend, one, ~0u);
+    ID3D11DeviceContext_OMSetDepthStencilState(c, g.pass.depth, 0);
+    ID3D11DeviceContext_RSSetState(c, g.pass.raster);
+    ID3D11DeviceContext_IASetInputLayout(c, NULL);
+    ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(c, g.pass.corner, NULL, 0);
+    ID3D11DeviceContext_HSSetShader(c, NULL, NULL, 0);
+    ID3D11DeviceContext_DSSetShader(c, NULL, NULL, 0);
+    ID3D11DeviceContext_GSSetShader(c, NULL, NULL, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &g.constants);
+}
+
+static void end(ID3D11DeviceContext* c, kept* k)
+{
+    context_restore(c, &k->state);
+    if (!k->predicate) return;
+    ID3D11DeviceContext_SetPredication(c, k->predicate, k->value);
+    ID3D11Predicate_Release(k->predicate);
+}
+
+#define COPY(c, to, from) ID3D11DeviceContext_CopyResource(c, (ID3D11Resource*)(to), (ID3D11Resource*)(from))
+
+int small_scene_stretch(const scene_inputs* in, ID3D11ShaderResourceView* from, UINT width, UINT height, const float* jitter)
+{
+    ID3D11DeviceContext* c = in->context;
+    kept k;
+    if (!g.device || g.device != in->device || g.width != in->width || g.height != in->height) return 0;
+    begin(c, &k);
+    if (from) draw(c, &g.color, from, g.blend, width, height, jitter);
+    draw(c, &g.depth, in->depth_view, g.closest, width, height, jitter);
+    // The copies are still without the game's predicate.
+    ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
+    if (from) COPY(c, in->color, g.color.t);
+    COPY(c, in->depth, g.depth.t);
+    end(c, &k);
+    return 1;
+}
+
+void small_scene_shafts(ID3D11DeviceContext* c, UINT width, UINT height, UINT full_width, UINT full_height)
+{
+    ID3D11ShaderResourceView* v = NULL;
+    D3D11_SHADER_RESOURCE_VIEW_DESC s;
+    D3D11_TEXTURE2D_DESC d = { 0 };
+    ID3D11Resource* r = NULL;
+    ID3D11Texture2D* t = NULL;
+    kept k;
+    if (!g.device) return;
+    ID3D11DeviceContext_PSGetShaderResources(c, 4, 1, &v);
+    if (!v) return;
+    ID3D11ShaderResourceView_GetDesc(v, &s);
+    ID3D11ShaderResourceView_GetResource(v, &r);
+    if (r) ID3D11Resource_QueryInterface(r, &IID_ID3D11Texture2D, (void**)&t);
+    if (t) ID3D11Texture2D_GetDesc(t, &d);
+    // Without light shafts there is a texture of one pixel.
+    if (t && d.Width == full_width / 4 && d.Height == full_height / 4 && d.MipLevels == 1 && d.ArraySize == 1 && d.SampleDesc.Count == 1) {
+        if (d.Format == s.Format && make_target(&g.shafts, d.Width, d.Height, d.Format)) {
+            begin(c, &k);
+            draw(c, &g.shafts, v, g.blend, width / 4, height / 4, NULL);
+            ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
+            COPY(c, t, g.shafts.t);
+            end(c, &k);
+        }
+        else roundtrip_note("the light shafts cannot be stretched, their format is not as expected");
+    }
+    DROP(t); DROP(r); DROP(v);
+}

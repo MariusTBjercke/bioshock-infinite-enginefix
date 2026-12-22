@@ -2,8 +2,8 @@
 
 The game is a 32-bit process and NVIDIA's DLSS runtime is 64-bit only. This helper runs DLSS in a
 64-bit process and shares textures and fences with the game. The game side (`game/`) can trace one frame
-([Frame trace](#frame-trace)) and send every frame through the helper and back ([Round trip](#round-trip)).
-The helper only copies the picture so far; there is no DLSS in the game yet.
+([Frame trace](#frame-trace)), send every frame through the helper and back ([Round trip](#round-trip)), and run
+DLAA on it ([DLAA in the game](#dlaa-in-the-game)).
 
 **Origin.** Everything outside `game/` and `tools/`, apart from the stand-in game in `tests/`, comes from the `dlss5/` folder of
 [xob0t/dsf-enhanced](https://github.com/xob0t/dsf-enhanced) at commit `47316b2` (MIT, see
@@ -167,6 +167,7 @@ jitter has not been seen.
 | `debug_jitter_x=40`, `debug_jitter_y=-25` (with `bypass=1`) | Everything in the world and the weapon is 40 pixels to the right and 25 up, light, shadows and decals with it. HUD and crosshair stay. |
 | `debug_motion=1` (with `bypass=1`) | Even grey when still. Turning right makes everything more red, looking down more green. The weapon stays grey. People who move have another colour than what is behind them; compare with `characters=0`. |
 | `debug_copy=1` (with `bypass=0`) | The normal picture, shaking by less than a pixel |
+| `small_scene=1` | The whole picture, softer, with a sharp HUD, and bloom, light shafts and blur where they belong. No helper is used. [What it does](../docs/dlaa-upscaling.md) |
 | all 0 (with `bypass=0`) | DLAA |
 
 `no_jitter=1` and `no_motion=1` leave one of the two out.
@@ -200,6 +201,10 @@ The `dlaa-characters` ones draw skinned meshes as the game does, in front of a m
 error 0.002 pixels at most in 102,000 pixels, leaving out edges and places where two surfaces cross. Also: a new
 one, a jump, away for a frame, two of a kind side by side, shadows, instances, other shaders, too few bones, unreadable
 memory, off and on, state and references.
+
+`dlaa-small` draws the way the game does with a smaller rectangle: poison outside the corner, two views on their
+way when something changes. It checks colour, depth, light shafts, the view, the HUD's part and the context after
+every frame, and each reason to stop.
 
 `-Dlaa` (five minutes, RTX card, needs `dlaa\external\ngx\nvngx_dlss.dll`) runs DLSS itself on a small ray-traced street
 and compares the 64th picture with 64 samples a pixel. Faults are made on purpose, so that the numbers show what

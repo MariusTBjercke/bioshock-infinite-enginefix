@@ -230,8 +230,10 @@ the search was short.
 | "Upscale is on" test | `0x365FC0` |
 
 - It is read at runtime, in every CalcSceneView (**confirmed**).
-- It scales the **view rect**, limited to 0..1 of the full size, and centres the smaller rect in the
-  target. The targets keep their full size (**confirmed**). Values above 100 have no effect.
+- It scales the **view rect**, limited to 0..1 of the full size. The smaller rect is centred in the **game
+  thread's** view only: the renderer's constructor subtracts the smallest position of all views
+  (`0x4953A9`), so the picture is drawn from **0,0**, in the upper left corner. The targets keep their full
+  size (**confirmed**). Values above 100 have no effect.
 - With `UpscaleScreenPercentage` on, the last post-process step is sent to another target than the
   back buffer (`0x369B69` and similar places). At the end of Render, `0x4B6A90` runs for each view
   and draws the picture to the full rect through `0x489790` or `0x489D90` (**confirmed** that these
@@ -240,9 +242,9 @@ the search was short.
   looks unused.
 - Draw uses the full rect for the canvas, so the HUD should keep its full size (**likely**).
 
-So this setting can give DLSS a lower render resolution. The input is a centred part of a full-size
-target, so DLSS needs the offset of that part (`view+0x54..0x60`). The plugin would replace the
-upscale step at `0x4B6A90`, or run before post-processing.
+So this setting can give DLSS a lower render resolution, with the upper left corner of a full-size target as
+input. The plugin does not use it: it makes only the renderer's copy of the view smaller
+([dlaa-upscaling.md](dlaa-upscaling.md)).
 
 ## 7. Depth
 

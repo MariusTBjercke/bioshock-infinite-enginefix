@@ -9,16 +9,22 @@ typedef struct {
     float origin[3];
     float turn[9];         // rotation part of the view matrix
     float p00, p11;        // projection
-    float width, height;   // of the view on the screen
+    float width, height;   // pixels the view is drawn with
     float jitter[2];       // pixels, +x right, +y down; 0,0 when the picture has none
     const void* state;     // the game's object for this player's view
 } camera;
 
 int camera_install(void);                          // both of its hooks or none
 void camera_jitter(int on);                        // for the views made from now on
+void camera_scene(UINT width, UINT height);        // the same: drawn with so many pixels; 0, 0 is the whole screen
 int camera_seen(void);                             // drawing thread: a known camera is in use
 int camera_current(camera* out, int* cut);         // drawing thread: 0 when this frame has none
 void camera_frame_end(UINT width, UINT height);    // drawing thread; size of the back buffer
+
+// Drawing thread. The view in use was made small: it draws in the upper left corner of full-size textures.
+// Before anything reads the finished picture it has to be put back.
+int camera_small(UINT* width, UINT* height, float jitter[2]);
+int camera_restore(void);                          // 0: it was not where it should be. 1 also when nothing is small
 
 // The matrix the game draws this frame with, jitter included; only after camera_seen().
 const float* camera_bound(void);

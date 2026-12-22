@@ -336,10 +336,11 @@ by the bloom passes (row 22). **Confirmed** for these traces; motion blur may be
 | Fixed | shadow maps 2048x2048, light volumes 128x96, grading table 256x16 |
 
 All scene targets have the size of the back buffer, and every scene viewport is the full target. No trace
-was made with `ScreenPercentage` under 100. By the static reading the game then draws in a smaller, centred
-rectangle. Rows 20 to 23 would do that too, with `g_vImageSize`, `SampleOffsets` and `SceneCoordinateScaleBias`
-for that rectangle. So a full-size result at the recommended point would not fit them (**likely**). For a lower
-render size, either change the viewport and constants of those passes, or use the fallback point.
+was made with `ScreenPercentage` under 100. By the static reading the game then draws in a smaller
+rectangle in the upper left corner of the same targets (only the game thread's view is centred). Rows 20 to 23
+would do that too, with `g_vImageSize`, `SampleOffsets` and `SceneCoordinateScaleBias` for that rectangle, so a
+full-size result at the recommended point would not fit them (**likely**). They read the rectangle after that
+point, so the plugin puts the full one back there: [dlaa-upscaling.md](dlaa-upscaling.md).
 
 ## 12. Other findings
 
