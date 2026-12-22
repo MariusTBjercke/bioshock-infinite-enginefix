@@ -8,13 +8,11 @@
 
 #define MESSAGE_MS 3000
 
-enum { ROW_DLAA, ROW_MODE, ROW_LAMPS, ROW_MODEL, ROW_TEXTURES, ROWS };
+enum { ROW_DLAA, ROW_MODE, ROW_LAMPS, ROW_MODEL, ROWS };
 static int g_open, g_row, g_pressed;
 static ULONGLONG g_until;              // the message goes away
 static float g_lamps;                  // the value - goes back to
 static const float k_lamps[] = { 1, 0.5f, 0.25f, 0.1f, 0.05f, 0.02f };
-static const float k_textures[] = { -0.5f, 0, 0.3f, 0.6f, 1 };   // on top of the usual bias of a small scene
-#define TEXTURES ((int)(sizeof k_textures / sizeof *k_textures))
 #define LAMPS ((int)(sizeof k_lamps / sizeof *k_lamps))
 
 static struct { double last, sum, worst, wait, helper, next; UINT frames, came; } g_n;
@@ -79,15 +77,6 @@ static void change(int by)
         ini_write("dlaa", "preset", k_model[i]);
         roundtrip_restart();
     }
-    if (g_row == ROW_TEXTURES) {
-        char text[16];
-        for (i = 0; i < TEXTURES - 1 && k_textures[i] < g_cfg.texture_bias - 0.001f; i++) { }
-        i += by;
-        g_cfg.texture_bias = k_textures[i < 0 ? 0 : i >= TEXTURES ? TEXTURES - 1 : i];   // read anew for every frame
-        sprintf_s(text, sizeof text, "%g", g_cfg.texture_bias);
-        logf_("dlaa: texture_bias %s", text);
-        ini_write("dlaa", "texture_bias", text);
-    }
 }
 
 static void keys(void)
@@ -145,9 +134,6 @@ static void write(text_span* s, const roundtrip_state_now* r)
     if (!g_open) return;
     sprintf_s(text, sizeof text, g_cfg.preset ? "%c" : "Auto (%c)", 'A' + r->model - 1);
     row(s, ROW_MODEL, "DLSS model", text);
-    sprintf_s(text, sizeof text, "%s (%g)%s", g_cfg.texture_bias < 0 ? "sharper" : g_cfg.texture_bias > 0 ? "softer" : "normal",
-              g_cfg.texture_bias, g_cfg.mode ? "" : ", not used by DLAA");
-    row(s, ROW_TEXTURES, "Textures", text);
     if (g_shown.ms > 0) span_printf(s, "   %.0f fps, %.1f ms a frame, slowest %.1f ms\n", 1000 / g_shown.ms, g_shown.ms, g_shown.worst);
     if (g_shown.wait > 0) span_printf(s, "   Waiting for the picture %.1f ms, DLSS itself %.1f ms\n", g_shown.wait, g_shown.helper);
     span_printf(s, "   Arrow keys, or 8 2 4 6 on the number pad");
