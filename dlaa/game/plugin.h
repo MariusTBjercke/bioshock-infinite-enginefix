@@ -35,6 +35,7 @@ typedef struct {
     int preset;          // 11 is K, 0 the one NVIDIA recommends for the mode
     float exposure;      // [dlaa] exposure, given to DLSS; below 1 small lamps keep more light
     int exposure_key;    // [dlaa] exposure_key
+    float sharpness;     // [dlaa] sharpness, 0 (off) to 1, after DLSS; the menu changes it
     int screen_text;     // [screen] text
     int menu_key;        // [screen] menu_key
 } config;

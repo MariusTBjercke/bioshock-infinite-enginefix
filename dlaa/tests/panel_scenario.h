@@ -107,6 +107,14 @@ static int rt_panel(void)
 
     press(VK_NUMPAD2); frame(&s, 1, NULL);
     press(VK_NUMPAD2); frame(&s, 1, NULL);
+    press(VK_NUMPAD4); frame(&s, 1, NULL);
+    ini_text("sharpness", text);
+    check("sharpness: not below off", !strcmp(text, "0"));
+    press(VK_NUMPAD6); frame(&s, 1, NULL);
+    ini_text("sharpness", text);
+    check("sharpness: one step up is saved", !strcmp(text, "0.1"));
+    press(VK_NUMPAD4); frame(&s, 1, NULL);
+    press(VK_NUMPAD2); frame(&s, 1, NULL);
     press(VK_NUMPAD6); frame(&s, 1, NULL);
     frame(&s, 1, NULL);
     cam_last(&last);

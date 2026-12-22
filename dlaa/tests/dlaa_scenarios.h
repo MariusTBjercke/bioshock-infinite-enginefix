@@ -775,6 +775,11 @@ static int dlaa_real(int path, int way)
         GetEnvironmentVariableA("EXPOSURE", value, sizeof value);   // another one for "DLSS's own exposure"
         sprintf_s(line, sizeof line, "exposure=%s", value);
         cam_ini(0, way == PLAIN_EXPOSURE ? line : k_ini[way]);
+        if (GetEnvironmentVariableA("SHARPNESS", value, sizeof value)) {
+            char ini[MAX_PATH];
+            sprintf_s(ini, MAX_PATH, "%s\\bioshock_infinite_dlaa.ini", g_folder);
+            WritePrivateProfileStringA("dlaa", "sharpness", value, ini);
+        }
         load_plugin();
         cam_scene(&s, W, H);
         rt.camera = draw_real;

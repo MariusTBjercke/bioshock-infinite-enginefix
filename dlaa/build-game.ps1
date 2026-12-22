@@ -38,7 +38,7 @@ function Invoke-Cl([string]$name, [string[]]$files, [string[]]$compile, [string]
 # The shaders become headers, so the game needs no compiler.
 foreach ($shader in @(@("motion", "corner", "vs_5_0"), @("motion", "motion", "ps_5_0"), @("motion", "picture", "ps_5_0"),
                       @("characters", "body", "vs_5_0"), @("characters", "motion", "ps_5_0"), @("characters", "picture", "ps_5_0"),
-                      @("small_scene", "blend", "ps_5_0"), @("small_scene", "closest", "ps_5_0"),
+                      @("small_scene", "blend", "ps_5_0"), @("small_scene", "closest", "ps_5_0"), @("small_scene", "sharpen", "ps_5_0"),
                       @("screen_text", "corner", "vs_5_0"), @("screen_text", "text", "ps_5_0"))) {
   $name = "$($shader[0])_$($shader[1])"
   cmd /d /c "call `"$vcvarsall`" x86 >nul && fxc /nologo /WX /O3 /T $($shader[2]) /E $($shader[1]) /Vn k_$name /Fh `"$objects\$name.h`" `"$source\$($shader[0]).hlsl`" >nul"

@@ -8,17 +8,19 @@
 // Made from small_scene.hlsl by build-game.ps1
 #include "small_scene_blend.h"
 #include "small_scene_closest.h"
+#include "small_scene_sharpen.h"
 
 #define DROP(p) do { if (p) IUnknown_Release((IUnknown*)(p)); (p) = NULL; } while (0)
 
-typedef struct { float scale[2], shift[2]; int size[2], unused[2]; } corner;
+typedef struct { float scale[2], shift[2]; int size[2]; float sharpness, unused; } corner;
 typedef struct { ID3D11Texture2D* t; ID3D11RenderTargetView* v; D3D11_TEXTURE2D_DESC d; } target;
 
 static struct {
     ID3D11Device* device;
     UINT width, height;
     motion_pass pass;                  // its corner, blend, depth and raster states fit here too
-    ID3D11PixelShader *blend, *closest;
+    ID3D11PixelShader *blend, *closest, *sharpen;
+    float sharpness;                   // for the draw with "sharpen"
     ID3D11Buffer* constants;
     target color, depth, shafts, corner;   // corner: the depth as the game drew it
     ID3D11Texture2D* small_depth;          // the game's depth while "corner" has to go back into it
@@ -45,7 +47,7 @@ void small_scene_close(void)
 {
     DROP(g.color.v); DROP(g.color.t); DROP(g.depth.v); DROP(g.depth.t); DROP(g.shafts.v); DROP(g.shafts.t);
     DROP(g.corner.v); DROP(g.corner.t); DROP(g.small_depth);
-    DROP(g.blend); DROP(g.closest); DROP(g.constants);
+    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.constants);
     motion_close(&g.pass);
     DROP(g.device);
     memset(&g, 0, sizeof g);
@@ -63,6 +65,7 @@ int small_scene_open(ID3D11Device* device, UINT width, UINT height)
     if (motion_open(&g.pass, device) &&
         SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_blend, sizeof k_small_scene_blend, NULL, &g.blend)) &&
         SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_closest, sizeof k_small_scene_closest, NULL, &g.closest)) &&
+        SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_sharpen, sizeof k_small_scene_sharpen, NULL, &g.sharpen)) &&
         SUCCEEDED(ID3D11Device_CreateBuffer(device, &b, NULL, &g.constants)) &&
         make_target(&g.color, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT) &&
         make_target(&g.depth, width, height, DXGI_FORMAT_R32_FLOAT)) return 1;
@@ -79,6 +82,7 @@ static void draw(ID3D11DeviceContext* c, const target* to, ID3D11ShaderResourceV
     k.scale[0] = width / all.Width; k.scale[1] = height / all.Height;
     if (jitter) { k.shift[0] = jitter[0]; k.shift[1] = jitter[1]; }
     k.size[0] = (int)width; k.size[1] = (int)height;
+    k.sharpness = g.sharpness;
     ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)g.constants, 0, NULL, &k, 0, 0);
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &to->v, NULL);
     ID3D11DeviceContext_RSSetViewports(c, 1, &all);
@@ -138,6 +142,19 @@ int small_scene_stretch(const scene_inputs* in, ID3D11ShaderResourceView* from, 
     if (from) COPY(c, in->color, g.color.t);
     COPY(c, in->depth, g.depth.t);
     end(c, &k);
+    return 1;
+}
+
+int small_scene_sharpen(const scene_inputs* in, float sharpness)
+{
+    kept k;
+    if (!g.device || g.device != in->device || g.width != in->width || g.height != in->height) return 0;
+    g.sharpness = sharpness;
+    begin(in->context, &k);
+    draw(in->context, &g.color, in->color_view, g.sharpen, in->width, in->height, NULL);
+    ID3D11DeviceContext_OMSetRenderTargets(in->context, 0, NULL, NULL);
+    COPY(in->context, in->color, g.color.t);
+    end(in->context, &k);
     return 1;
 }
 

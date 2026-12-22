@@ -1,5 +1,5 @@
 // The scene drawn small, in the upper left corner of the game's full-size textures (docs/dlaa-upscaling.md):
-// this makes full-size pictures out of the corner. It needs no helper.
+// this makes full-size pictures out of the corner. It needs no helper. It also sharpens the whole picture.
 #pragma once
 #include "roundtrip.h"
 
@@ -11,6 +11,8 @@ int small_scene_is_open(void);
 // The game's colour (only when "from" is given: the corner is in that texture) and depth become whole.
 // 0: nothing was written.
 int small_scene_stretch(const scene_inputs* in, ID3D11ShaderResourceView* from, UINT width, UINT height, const float* jitter);
+// Sharpens the game's colour, which is whole. 0 to 1. 0 as the result: nothing was written.
+int small_scene_sharpen(const scene_inputs* in, float sharpness);
 // Tone mapping is the last to come after everything of the game that reads the depth. What reads it later is
 // Advanced Configurator's SSGI, which knows the small rectangle and wants the depth in the corner, as the game
 // drew it. With the whole one it lights a ghost of everything, too large by full / small.

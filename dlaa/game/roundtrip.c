@@ -687,6 +687,13 @@ static void make_whole(const scene_inputs* in)
     if (!small_scene_stretch(in, from, width, height, jitter)) roundtrip_small_off("the picture cannot be stretched");
 }
 
+// After DLSS, which has no sharpening of its own any more. A frame without DLSS stays as it is.
+static void sharpen(const scene_inputs* in)
+{
+    if (!g_cameBack || g_cfg.sharpness <= 0) return;
+    if (!small_scene_open(in->device, in->width, in->height) || !small_scene_sharpen(in, g_cfg.sharpness)) roundtrip_note("the picture cannot be sharpened");
+}
+
 void roundtrip_frame(const scene_inputs* in)
 {
     if (!roundtrip_wanted()) return;
@@ -701,6 +708,8 @@ void roundtrip_frame(const scene_inputs* in)
     __except (EXCEPTION_EXECUTE_HANDLER) { leave("an exception while drawing", OFF); }
     __try { make_whole(in); }
     __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception while stretching the picture"); }
+    __try { sharpen(in); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { g_cfg.sharpness = 0; roundtrip_note("an exception while sharpening, no more of it"); }
     __try { plan_next(in); }
     __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception while making textures"); }
     LeaveCriticalSection(&g_lock);
@@ -722,9 +731,9 @@ void roundtrip_enable(void)
     logf_("roundtrip: %s, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_on ? "on" : "waits for the menu or the key", g_cfg.runtime ? "DLAA" : g_cfg.small_scene ? "small scene without DLSS" : "copies only", g_cfg.rt_key,
           g_cfg.rt_timeout_ms, g_cfg.rt_min_free_mb);
     if (g_cfg.camera)
-        logf_("dlaa: mode %s, preset %s%c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X)", roundtrip_mode_name(g_cfg.mode), g_cfg.preset ? "" : "Auto, ", 'A' + model_for(g_cfg.mode) - 1,
+        logf_("dlaa: mode %s, preset %s%c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X), sharpness %g", roundtrip_mode_name(g_cfg.mode), g_cfg.preset ? "" : "Auto, ", 'A' + model_for(g_cfg.mode) - 1,
               g_cfg.jitter ? "on" : "off", g_cfg.motion ? "on" : "off", g_cfg.show_motion ? " and shown instead of the picture" : "",
-              g_cfg.fixed_jitter[0], g_cfg.fixed_jitter[1], g_cfg.exposure, g_cfg.exposure_key);
+              g_cfg.fixed_jitter[0], g_cfg.fixed_jitter[1], g_cfg.exposure, g_cfg.exposure_key, g_cfg.sharpness);
 }
 
 void __cdecl dlaa_roundtrip_switch(int on)
@@ -826,7 +835,7 @@ void roundtrip_frame_end(void)
     // One or two small views may be on their way when this stops, so the hooks stay awake for some frames.
     if (g_planned) g_drain = 4;
     else if (g_drain > 0) g_drain--;
-    else if (small_scene_is_open()) small_scene_close();
+    else if (small_scene_is_open() && !(g_on && g_state == READY && g_cfg.sharpness > 0)) small_scene_close();
     g_planned = 0;
 }
 

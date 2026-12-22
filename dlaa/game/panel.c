@@ -8,7 +8,7 @@
 
 #define MESSAGE_MS 3000
 
-enum { ROW_DLAA, ROW_MODE, ROW_LAMPS, ROW_MODEL, ROWS };
+enum { ROW_DLAA, ROW_MODE, ROW_SHARP, ROW_LAMPS, ROW_MODEL, ROWS };
 static int g_open, g_row, g_pressed;
 static ULONGLONG g_until;              // the message goes away
 static float g_lamps;                  // the value - goes back to
@@ -63,6 +63,14 @@ static void change(int by)
     if (g_row == ROW_MODE) {
         roundtrip_set_mode((g_cfg.mode + by + MODES) % MODES);
         ini_write("dlaa", "mode", roundtrip_mode_name(g_cfg.mode));
+    }
+    if (g_row == ROW_SHARP) {
+        char text[16];
+        i = (int)(g_cfg.sharpness * 10 + 0.5f) + by;
+        g_cfg.sharpness = (i < 0 ? 0 : i > 10 ? 10 : i) / 10.0f;
+        sprintf_s(text, sizeof text, "%g", g_cfg.sharpness);
+        logf_("dlaa: sharpness %s", text);
+        ini_write("dlaa", "sharpness", text);
     }
     if (g_row == ROW_LAMPS) {
         float now = roundtrip_look().exposure;
@@ -129,6 +137,8 @@ static void write(text_span* s, const roundtrip_state_now* r)
     else sprintf_s(text, sizeof text, "%s", roundtrip_mode_name(g_cfg.mode));
     if (g_cfg.mode || g_open) row(s, ROW_MODE, "Mode", text);
     if (r->on && r->no_small) span_printf(s, "     The scene is not drawn small: %s\n", r->no_small);
+    sprintf_s(text, sizeof text, g_cfg.sharpness > 0 ? "%.0f%%" : "off", g_cfg.sharpness * 100);
+    if (g_open) row(s, ROW_SHARP, "Sharpness", text);
     sprintf_s(text, sizeof text, r->exposure == 1 ? "as DLSS makes them" : "brighter (%g)", r->exposure);
     row(s, ROW_LAMPS, "Small lamps", text);
     if (!g_open) return;

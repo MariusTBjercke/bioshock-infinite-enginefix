@@ -92,6 +92,7 @@ static void read_dlaa(void)
     g_cfg.exposure = ini_float("dlaa", "exposure", "0.1", 10);
     if (g_cfg.exposure < 0.01f) g_cfg.exposure = 0.01f;   // less, and dark places lose their steps
     g_cfg.exposure_key = ini_key("dlaa", "exposure_key", "0x6D");
+    g_cfg.sharpness = max(0, ini_float("dlaa", "sharpness", "0", 1));
     g_cfg.show_motion = ini_int("dlaa", "debug_motion", 0, 0, 1);
     g_cfg.fixed_jitter[0] = ini_float("dlaa", "debug_jitter_x", "0", 200);
     g_cfg.fixed_jitter[1] = ini_float("dlaa", "debug_jitter_y", "0", 200);
