@@ -60,3 +60,33 @@ int game_slots_patch(const game_slot* list, int count)
     for (i = 0; i < count; i++) logf_("hook: %s, slot at RVA 0x%X", list[i].name, list[i].slot);
     return 1;
 }
+
+int game_call_known(const game_call* c)
+{
+    const unsigned char* at = (const unsigned char*)(g_base + c->place);
+    const unsigned char* call = at + c->length;
+    int distance;
+    memcpy(&distance, call + 1, 4);
+    if (!memcmp(at, c->before, (size_t)c->length) && call[0] == 0xE8 && (uintptr_t)(call + 5) + distance == g_base + c->function &&
+        !memcmp((const void*)(g_base + c->function), c->start, sizeof c->start)) return 1;
+    logf_("hook: %s: the call at RVA 0x%X is not the known one - nothing is hooked", c->name, c->place + c->length);
+    return 0;
+}
+
+int game_call_patch(const game_call* c)
+{
+    unsigned char* call = (unsigned char*)(g_base + c->place + c->length);
+    int distance = (int)((uintptr_t)c->hook - (uintptr_t)(call + 5));
+    DWORD old;
+    if (!game_call_known(c)) return 0;
+    *c->original = (void*)(g_base + c->function);
+    if (!VirtualProtect(call, 5, PAGE_EXECUTE_READWRITE, &old)) {
+        logf_("hook: %s: VirtualProtect failed (%lu)", c->name, GetLastError());
+        return 0;
+    }
+    memcpy(call + 1, &distance, 4);
+    VirtualProtect(call, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), call, 5);
+    logf_("hook: %s, call at RVA 0x%X", c->name, c->place + c->length);
+    return 1;
+}

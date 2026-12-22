@@ -4,6 +4,9 @@
 //
 //   BioShockInfinite.exe [hardware]          every scenario, each in a process and folder of its own
 //   BioShockInfinite.exe <name> [hardware]   one of them, see k_scenarios
+//   BioShockInfinite.exe real hardware       DLAA itself, on an RTX card, with nvngx_dlss.dll in the
+//                                            dlaa folder: four cameras, and what faults would look like;
+//                                            "real 2 hardware" runs only the second camera
 //
 // It draws with Windows' software renderer (WARP). "hardware" uses the graphics card: only do that
 // when no game is running, a mistake here can reset the driver for every program.
@@ -1004,6 +1007,7 @@ static int circle_draw(void)
 }
 
 #include "roundtrip_scenarios.h"
+#include "dlaa_scenarios.h"
 
 // ---- all of them --------------------------------------------------------
 
@@ -1014,6 +1018,8 @@ static const struct { const char* name; int (*run)(void); } k_scenarios[] = {
     { "rt", rt_works }, { "rt-off", rt_off }, { "rt-missing", rt_missing }, { "rt-wrong", rt_wrong },
     { "rt-killed", rt_killed }, { "rt-slow", rt_slow }, { "rt-memory", rt_memory }, { "rt-overlay", rt_overlay },
     { "rt-exit", rt_exit }, { "rt-large", rt_large },
+    { "dlaa-motion", dlaa_motion }, { "dlaa-frames", dlaa_frames }, { "dlaa-jitter", dlaa_jitter }, { "dlaa-view", dlaa_view },
+    { "dlaa-missing", dlaa_missing }, { "dlaa-refused", dlaa_refused }, { "dlaa-bytes", dlaa_bytes },
 };
 #define SCENARIOS (int)(sizeof k_scenarios / sizeof k_scenarios[0])
 
@@ -1032,7 +1038,7 @@ static HANDLE start(const char* name, char* out_path)
     sprintf_s(from, MAX_PATH, "%s\\bioshock_infinite_dlaa.asi", g_folder);
     sprintf_s(to, MAX_PATH, "%s\\bioshock_infinite_dlaa.asi", folder);
     CopyFileA(from, to, FALSE);
-    if (!strncmp(name, "rt", 2)) install_helper(folder, name);
+    if (!strncmp(name, "rt", 2) || !strncmp(name, "dlaa", 4)) install_helper(folder, name);
     GetModuleFileNameA(NULL, from, MAX_PATH);
     sprintf_s(exe, MAX_PATH, "%s\\%s.exe", folder, strcmp(name, "other") ? "BioShockInfinite" : "other");
     CopyFileA(from, exe, FALSE);
@@ -1082,6 +1088,7 @@ int main(int argc, char** argv)
     if (argc > 1) {
         if (!strcmp(argv[1], "--game-pid")) return 7;   // started as the helper, see rt_wrong
         if (!strcmp(argv[1], "old")) return old_design(argc > 2 ? argv[2] : NULL);
+        if (!strcmp(argv[1], "real")) return argc > 3 ? dlaa_real(atoi(argv[2]), atoi(argv[3])) : argc > 2 ? dlaa_real_all(atoi(argv[2]), atoi(argv[2])) : dlaa_real_all(1, 4);
         for (i = 0; i < SCENARIOS; i++) if (!strcmp(argv[1], k_scenarios[i].name)) return k_scenarios[i].run();
         return 1;
     }

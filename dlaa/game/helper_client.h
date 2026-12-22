@@ -15,5 +15,6 @@ const char* helper_ask(helper* h, int type, const void* question, UINT question_
                        int answer_type, void* answer, UINT answer_size, double limit_ms);
 
 int helper_installed(void);
+int helper_has_runtime(void);   // nvngx_dlss.dll is next to it; the helper checks its signature
 void helper_stop(helper* h);   // asks it to end, and ends it when it does not
 double now_ms(void);

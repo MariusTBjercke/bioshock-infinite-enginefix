@@ -70,8 +70,8 @@ that an endless loop at the start of the game. Why, and what is where in the exe
 
 ## Round trip
 
-With `[roundtrip] enabled=1` in the ini, every frame goes to the 64-bit helper and comes back unchanged. This
-tests everything around DLSS: finding the place, the shared textures, the waiting, and what happens when
+With `[roundtrip] enabled=1` in the ini, every frame goes to the 64-bit helper and comes back: unchanged with
+`bypass=1`, with DLAA with `bypass=0` (next section). The first tests everything around DLSS: finding the place, the shared textures, the waiting, and what happens when
 something goes wrong.
 
 Install, with the game closed, in the plugin folder (`<game>\Binaries\Win32\scripts`):
@@ -85,10 +85,10 @@ Install, with the game closed, in the plugin folder (`<game>\Binaries\Win32\scri
 [how it is hooked](../docs/dlaa-present-device.md)):
 
 1. Copy scene colour (slot 0) and depth (slot 1) to shared textures, signal fence "in", flush.
-2. Tell the helper over the pipe, and wait for its answer, at most `timeout_ms` (500 ms for the first frame).
+2. Tell the helper over the pipe, and wait for its answer, at most `timeout_ms` (1000 ms for the first frame).
 3. The answer means that the helper's work is finished. Only then copy the result into the scene colour.
 
-Only copies and fence calls are used, so the context's state stays as it was (a predicate is taken off and put
+With `bypass=1` only copies and fence calls are used, so the context's state stays as it was (a predicate is taken off and put
 back). No reference to a texture of the game is held between frames.
 
 **When it goes wrong**, the frame keeps the game's own picture, because the one copy in step 3 never happens. The
@@ -98,23 +98,60 @@ log says why, once for each reason.
 |---|---|
 | Timeout, dead helper, error from the helper, fence trouble | The helper is stopped and everything shared is thrown away, so a late result reaches nobody. New try after `retry_seconds`, three times; then off |
 | New size or new device | New session after half a second; does not count as a failure |
-| No helper file, too little address space, the game's device lost, no shared fences, exception | Off |
+| No helper file, no `nvngx_dlss.dll` or one that is refused (`bypass=0`), too little address space, the game's device lost, no shared fences, exception | Off |
 | Textures at the insert point are not what we expect | That frame is left alone |
 
-"Off" lasts until the key (Pause) is pressed. The key also switches the round trip off and on while playing; the helper
+"Off" lasts until the key (`*` on the number pad) is pressed. The key also switches the round trip off and on while playing; the helper
 stays then, so that the two can be compared at once. The helper ends with the game: it watches the game's process,
 the pipe closes, and it is in a job that Windows ends.
 
 **Log.** `insert point: found`, `helper: started`, `roundtrip: ready`, `the first frame came back`, then a line after about
-10 s and every minute with the median, 99% and worst wait. The trace key also compares the picture before and after,
+10 s and every minute with the median, 99% and worst wait. `frame time: on` and `frame time: off` give whole frames with
+the round trip and switched off, so one session with some minutes of each shows what it costs. The trace key also compares the picture before and after,
 and the depth, in the frame after the trace: `compare: picture before and after: 0 of 8294400 pixels differ`.
 
 **The wait is more than the helper's work.** The game's thread waits until the graphics card has drawn the frame so
 far, so the two no longer work side by side. When the card is the limit, expect waits much longer than the 2 to 3 ms
 of the bench, and compare the frame rate with the key.
 
-**Next** (`game/roundtrip.c`, `send_frame`): the motion texture is already shared; motion vectors, jitter and the reset
-flag go where the comment is, and `--copy-only` and the bypass flag go away.
+Not waiting on the CPU at all (the game's context waits for the helper's fence on the card) is not done: if the
+helper froze or died, nobody would signal that fence, and Windows would reset the device. It would need a second
+owner of the fence in the game's process that signals it when the helper is late, and a way to keep a half-written
+result off the screen.
+
+## DLAA in the game
+
+`[roundtrip] enabled=1` and `bypass=0`. Also copy `nvngx_dlss.dll` (`dlaa\external\ngx`, not in git) to the `dlaa`
+folder next to the helper. Turn off the game's own anti-aliasing and Advanced Configurator's SMAA and SSGI, and keep
+ScreenPercentage at 100.
+
+1. **Jitter** (`game/camera.c`). On the game thread, right after the scene renderer has been made, its copy of the
+   camera is moved by less than a pixel, another way in each of 16 frames. The game's own camera is not touched, so
+   the HUD and aiming do not see it. Only while pictures come back: when one does not, or the key switches DLAA off,
+   the next views are made without. Views that had jitter by then still go through the helper.
+2. **The right frame.** The game thread may be ahead of the drawing thread. Nothing is counted: a frame belongs to the
+   view whose address and 64 matrix bytes the game hands to the shaders. When none fits, the frame is left alone and
+   counted (`frames without a known camera` in the log); after too many in a row of play it is switched off.
+3. **Motion vectors** (`game/motion.hlsl`) from depth and the matrices of this picture and the last one that came
+   back. The weapon (stencil `0x80`) gets none, because it follows the camera. This pass changes the context's state
+   and puts it back.
+4. **The history is dropped** for the first picture, after a pause of 0.3 s, on the game's own camera cut flag, on another
+   view, and on a jump of 1500 units, 60 degrees, or 15 degrees in the field of view. The log says why, 30 times at most.
+
+**Not solved:** people, animated and moving objects have only the camera's motion, so they may smear. Advanced
+Configurator's ambient occlusion does not know the jitter and may shimmer. How the shadow cascades are fitted with
+jitter has not been seen.
+
+**Finding faults** (`[dlaa]` in the ini), in this order:
+
+| Setting | What it should look like |
+|---|---|
+| `debug_jitter_x=40`, `debug_jitter_y=-25` (with `bypass=1`) | Everything in the world and the weapon is 40 pixels to the right and 25 up, light, shadows and decals with it. HUD and crosshair stay. |
+| `debug_motion=1` (with `bypass=1`) | Even grey when still. Turning right makes everything more red, looking down more green. The weapon stays grey. |
+| `debug_copy=1` (with `bypass=0`) | The normal picture, shaking by less than a pixel |
+| all 0 (with `bypass=0`) | DLAA |
+
+`no_jitter=1` and `no_motion=1` leave one of the two out.
 
 ## Tests of the game plugin
 
@@ -133,6 +170,34 @@ Configurator, and the time things take. With the game closed, run on the card, i
 ```powershell
 dlaa\build\game-test\BioShockInfinite.exe rt hardware
 dlaa\build\game-test\BioShockInfinite.exe rt-large hardware
+dlaa\build\game-test\BioShockInfinite.exe dlaa-motion hardware
+powershell -ExecutionPolicy Bypass -File dlaa\build-game.ps1 -Dlaa
 ```
 
 `rt-large` is 600 frames at 3840x2160 and prints the waits and the address space used.
+
+The `dlaa` scenarios check the jittered matrices, every motion vector against the true one (turning, walking,
+aiming), frames in the right order when the game thread is ahead, resets, the key, and state. The helper only copies there.
+
+`-Dlaa` (four minutes, RTX card, needs `dlaa\external\ngx\nvngx_dlss.dll`) runs DLSS itself on a small ray-traced street
+and compares the 64th picture with 64 samples a pixel. Faults are made on purpose, so that the numbers show what
+one would look like. Mean error in steps of 255, preset K, 960x540, 2026-12-22:
+
+| | Still | Slow turn | Turning | Sideways |
+|---|---|---|---|---|
+| **DLAA** | **0.199** | **0.476** | **0.501** | **0.662** |
+| No anti-aliasing | 0.782 | 0.784 | 0.796 | 0.771 |
+| Without jitter | 0.702 | 0.489 | 0.453 | 0.655 |
+| Without motion vectors | 0.199 | 1.168 | 1.588 | 1.432 |
+| Fault: motion reversed | 0.199 | 1.194 | 1.603 | 1.260 |
+| Fault: jitter reversed | 0.439 | 0.794 | 1.019 | 1.079 |
+| Fault: jitter of the frame before | 0.359 | 0.706 | 0.911 | 1.011 |
+| Fault: jitter upside down | 0.310 | 0.541 | 0.550 | 0.693 |
+
+Preset L gives 0.602 and M 0.689 on the still camera. On a fast camera jitter does not help: probably because the movement
+itself already shows the points between the pixels. `real 2 hardware` runs one camera; pictures are left in
+`dlaa\build\game-test\real-*.bmp`.
+
+The motion pass was also run outside the game on trace `02-02-17` (frame 1 moved to frame 2 by its vectors): mean
+difference of the pictures 0.048 before and 0.018 after, 0.057 with reversed vectors, and worse with a shift of one pixel in any direction.
+In the two traces with a pistol in view the stencil marks 9.2% and 6.3% of the picture, all with zero motion.

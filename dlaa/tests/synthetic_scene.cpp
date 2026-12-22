@@ -30,11 +30,17 @@ struct Camera {
   V3 right, up, forward;
 };
 
+int gPath = 0;
+
 Camera CameraAt(int frame) {
   const float t = static_cast<float>(frame);
   Camera c;
   c.position = {1.2f * std::sin(t * 0.07f), 1.4f, -20.0f + t * 0.35f};
   c.yaw = 0.12f * std::sin(t * 0.05f);
+  if (gPath) {
+    c.position = {gPath == 3 ? -2.0f + t * 0.06f : 0.0f, 1.4f, -12.0f};
+    c.yaw = gPath == 2 ? -0.3f + t * 0.01f : gPath == 4 ? 0.05f + t * 0.0004f : 0.05f;
+  }
   c.forward = {std::sin(c.yaw), -0.04f, std::cos(c.yaw)};
   c.forward = Normalize(c.forward);
   c.right = Normalize(V3{c.forward.z, 0.0f, -c.forward.x});
@@ -238,6 +244,14 @@ bool Project(const Camera& c, V3 p, uint32_t width, uint32_t height, float* px, 
 }
 
 }  // namespace
+
+void SetPath(int path) { gPath = path; }
+
+View ViewAt(int frame) {
+  const Camera c = CameraAt(frame);
+  return {{c.position.x, c.position.y, c.position.z}, {c.right.x, c.right.y, c.right.z}, {c.up.x, c.up.y, c.up.z},
+          {c.forward.x, c.forward.y, c.forward.z}, kTanHalfFov, kNear, kFar};
+}
 
 float ToneMapValue(float linear) { return ToneMap(linear); }
 

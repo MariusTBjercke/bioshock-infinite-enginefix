@@ -10,9 +10,15 @@
 // to it is one whole copy, after the helper said that its work is finished. After any trouble the
 // whole session is thrown away. The helper may still be writing to its output then: nobody reads
 // that texture again, the next session has new textures and new fences.
+//
+// With DLAA the picture is drawn with a jitter (camera.c), but only while frames come back: as soon as
+// one does not, or the key switches it off, new views are made without. The one or two that are on
+// their way with jitter still go through the helper after switching off.
 
 #include "roundtrip.h"
+#include "camera.h"
 #include "helper_client.h"
+#include "motion_pass.h"
 #include "picture_compare.h"
 #include "trace.h"
 #include <d3d11_4.h>
@@ -30,16 +36,18 @@ typedef struct {
     ID3D11Texture2D* slot[DSF_DLSS5_SLOT_COUNT];   // shared with the helper; no mask
     ID3D11Fence *in, *out;
     UINT64 frame;                                  // the last number sent
+    ID3D11RenderTargetView* motion;                // of the motion slot; with show_motion of the colour slot
+    motion_pass pass;
 } session;
 
-// Waiting times in steps of 0.05 ms, so that the median needs no list.
+// Times in steps of 0.05 ms, so that the median needs no list.
 #define STEPS 4000
 typedef struct {
     UINT frames, step[STEPS + 1];
-    double worst, helper_gpu;
+    double worst;
 } timing;
 
-static CRITICAL_SECTION g_lock;
+static CRITICAL_SECTION g_lock, g_noteLock;   // the second one is never held for long
 static HANDLE g_wake;
 static volatile LONG g_enabled, g_on, g_state, g_compare;
 static session g_s;
@@ -49,8 +57,17 @@ static ULONGLONG g_notBefore;       // no new session before this GetTickCount64
 static int g_failures, g_threadStarted, g_keyDown, g_helloed;
 static UINT g_left, g_timeouts;     // frames left alone after a failure, for the summary
 static UINT g_freeMb;
-static timing g_time;
+static struct { timing wait, off, on; double helper_gpu; UINT resets, lost; } g_time;   // off, on: whole frames
 static volatile DWORD g_helperPid;
+
+// Only the drawing thread:
+static camera g_before;              // of the last picture the helper's history has
+static ULONGLONG g_beforeAt;         // 0: there is none
+static int g_cameBack;               // this frame did
+static volatile LONG g_drain;        // frames that may still have jitter after switching off
+static int g_trust;                  // sinks when frames come without a known camera
+static DsfDlss5Frame g_last;
+static UINT g_backCount;
 
 // How a session ends: try again after a pause (a limited number of times), start anew at once
 // because the game changed something, or stay off until the key is pressed.
@@ -68,13 +85,21 @@ void roundtrip_note(const char* why)
     static const char* seen[64];
     static int count;
     int i;
-    EnterCriticalSection(&g_lock);
+    EnterCriticalSection(&g_noteLock);
     for (i = 0; i < count && strcmp(seen[i], why); i++) { }
     if (i == count) {
         if (count < 64) seen[count++] = why;
         logf_("roundtrip: %s", why);
     }
-    LeaveCriticalSection(&g_lock);
+    LeaveCriticalSection(&g_noteLock);
+}
+
+// The next picture starts without the last one.
+static void forget(const char* why)
+{
+    static int told;
+    if (g_beforeAt && told < 30) { told++; logf_("roundtrip: history dropped: %s", why); }
+    g_beforeAt = 0;
 }
 
 // With the lock held.
@@ -84,6 +109,7 @@ static void leave(const char* why, int kind)
     g_why = why;
     g_closeKind = kind;
     g_state = CLOSING;
+    camera_jitter(0);
     SetEvent(g_wake);
 }
 
@@ -138,16 +164,22 @@ static const char* configure(session* s)
     c.height = s->height;
     c.flags = DSF_DLSS5_CONFIG_CLIENT_CREATES;
     c.feature = DSF_DLSS5_FEATURE_DLAA;
+    c.preset = g_cfg.preset;
     for (i = 0; made && i < DSF_DLSS5_SLOT_MASK; i++) {
         c.formats[i] = format[i];
         s->slot[i] = shared_texture(s, format[i], i == DSF_DLSS5_SLOT_OUTPUT ? D3D11_BIND_UNORDERED_ACCESS :
-                                    i == DSF_DLSS5_SLOT_MOTION ? D3D11_BIND_RENDER_TARGET : 0, &c.textures[i]);
+                                    i == DSF_DLSS5_SLOT_MOTION || (i == DSF_DLSS5_SLOT_COLOR && g_cfg.show_motion) ?
+                                    D3D11_BIND_RENDER_TARGET : 0, &c.textures[i]);
         made = s->slot[i] != NULL;
     }
+    if (made && g_cfg.camera)
+        made = motion_open(&s->pass, s->device) &&
+               SUCCEEDED(ID3D11Device_CreateRenderTargetView(s->device, (ID3D11Resource*)
+                         s->slot[g_cfg.show_motion ? DSF_DLSS5_SLOT_COLOR : DSF_DLSS5_SLOT_MOTION], NULL, &s->motion));
     if (made) why = helper_ask(&s->helper, DSF_DLSS5_MSG_CONFIGURE, &c, sizeof c, DSF_DLSS5_MSG_CONFIGURE_ACK, &a, sizeof a, 15000);
     // The helper has its own handles now.
     for (i = 0; i < DSF_DLSS5_SLOT_COUNT; i++) if (c.textures[i]) CloseHandle((HANDLE)(uintptr_t)c.textures[i]);
-    if (!made) return "the shared textures cannot be made";
+    if (!made) return "the shared textures or shaders cannot be made";
     if (why) return why;
     if (a.status != DSF_DLSS5_OK) {
         a.message[sizeof a.message - 1] = 0;
@@ -176,6 +208,7 @@ static const char* open_session(session* s, int* kind)
 
     *kind = OFF;
     if (!helper_installed()) return "the helper is not there (" HELPER_FOLDER "\\" HELPER_EXE " next to this plugin)";
+    if (g_cfg.runtime && !helper_has_runtime()) return "DLAA needs nvngx_dlss.dll in " HELPER_FOLDER " next to this plugin";
     if (ID3D11Device_GetCreationFlags(s->device) & D3D11_CREATE_DEVICE_SINGLETHREADED)
         return "the game's device allows only one thread";
     if (FAILED(ID3D11DeviceContext_QueryInterface(s->context, &IID_ID3D11DeviceContext4, (void**)&s->context4)))
@@ -188,7 +221,7 @@ static const char* open_session(session* s, int* kind)
     }
 
     *kind = AGAIN;
-    why = helper_start(&s->helper, "--copy-only");
+    why = helper_start(&s->helper, g_cfg.runtime ? "" : "--copy-only");
     g_helperPid = s->helper.pid;
     if (why) return why;
     hello.client_pid = GetCurrentProcessId();
@@ -200,8 +233,10 @@ static const char* open_session(session* s, int* kind)
     ack.message[sizeof ack.message - 1] = 0;
     if (!g_helloed || ack.status != DSF_DLSS5_OK) logf_("helper: status %d, %s", ack.status, ack.message);
     g_helloed = 1;
-    if (ack.status != DSF_DLSS5_OK || !(ack.features & DSF_DLSS5_FEATURE_BIT(DSF_DLSS5_FEATURE_DLAA)))
-        return "the helper cannot work on this machine";
+    if (ack.status != DSF_DLSS5_OK || !(ack.features & DSF_DLSS5_FEATURE_BIT(DSF_DLSS5_FEATURE_DLAA))) {
+        if (ack.status != DSF_DLSS5_ERR_DEVICE) *kind = OFF;   // the next try would say the same
+        return "the helper cannot work with this nvngx_dlss.dll, driver or graphics card";
+    }
     why = configure(s);
     if (why) return why;
     logf_("roundtrip: ready, %ux%u, colour and result R16G16B16A16_FLOAT, depth R32_FLOAT, %.0f ms after the start, "
@@ -216,6 +251,8 @@ static void close_session(session* s)
     int i;
     helper_stop(&s->helper);
     g_helperPid = 0;
+    motion_close(&s->pass);
+    DROP(s->motion);
     for (i = 0; i < DSF_DLSS5_SLOT_COUNT; i++) DROP(s->slot[i]);
     DROP(s->in);
     DROP(s->out);
@@ -236,18 +273,22 @@ static double part_below(const timing* t, double part)
 
 static void summary(void)
 {
-    static timing t;   // too large for the stack; only our thread comes here
+    static struct { timing wait, off, on; double helper_gpu; UINT resets, lost; } t;   // only our thread comes here
     UINT left, timeouts;
     EnterCriticalSection(&g_lock);
-    t = g_time;
+    memcpy(&t, &g_time, sizeof t);
     memset(&g_time, 0, sizeof g_time);
     left = g_left;
     timeouts = g_timeouts;
     LeaveCriticalSection(&g_lock);
-    if (!t.frames) return;
-    logf_("roundtrip: %u frames, wait median %.2f ms, 99%% below %.2f ms, worst %.2f ms; the helper's own work %.2f ms; "
-          "%u timeouts and %u failures so far, %u MB of address space free", t.frames, part_below(&t, 0.5),
-          part_below(&t, 0.99), t.worst, t.helper_gpu / t.frames, timeouts, left, g_freeMb);
+    if (t.wait.frames)
+        logf_("roundtrip: %u frames, wait median %.2f ms, 99%% below %.2f ms, worst %.2f ms; the helper's own work %.2f ms; "
+              "%u timeouts and %u failures so far, %u MB of address space free", t.wait.frames, part_below(&t.wait, 0.5),
+              part_below(&t.wait, 0.99), t.wait.worst, t.helper_gpu / t.wait.frames, timeouts, left, g_freeMb);
+    if (t.wait.frames && g_cfg.camera)
+        logf_("roundtrip: history dropped %u times, %u frames without a known camera", t.resets, t.lost);
+    if (t.on.frames) logf_("frame time: on, %u frames, median %.2f ms, 99%% below %.2f ms", t.on.frames, part_below(&t.on, 0.5), part_below(&t.on, 0.99));
+    if (t.off.frames) logf_("frame time: off, %u frames, median %.2f ms, 99%% below %.2f ms", t.off.frames, part_below(&t.off, 0.5), part_below(&t.off, 0.99));
 }
 
 // ---- our thread ---------------------------------------------------------
@@ -317,6 +358,7 @@ static DWORD WINAPI session_thread(LPVOID unused)
 static void ask_for_session(const scene_inputs* in)
 {
     HANDLE h;
+    forget("a new session");
     if (!g_threadStarted) {
         h = CreateThread(NULL, 1 << 18, session_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
         if (!h) { roundtrip_note("no thread for the helper"); g_on = 0; return; }
@@ -333,20 +375,58 @@ static void ask_for_session(const scene_inputs* in)
     SetEvent(g_wake);
 }
 
-static void count_time(double ms, float gpu_ms)
+static void count_time(timing* t, double ms)
 {
     int step = (int)(ms * 20);
-    g_time.frames++;
-    g_time.step[step < STEPS ? step : STEPS]++;
-    if (ms > g_time.worst) g_time.worst = ms;
-    if (gpu_ms > 0) g_time.helper_gpu += gpu_ms;
+    t->frames++;
+    t->step[step < STEPS ? step : STEPS]++;
+    if (ms > t->worst) t->worst = ms;
 }
+
+// ---- motion vectors -----------------------------------------------------
+
+// The stencil can be read through a view of its own. Made anew in each frame, because a view holds the texture.
+static ID3D11ShaderResourceView* stencil_view(session* s, ID3D11Texture2D* depth_buffer)
+{
+    D3D11_SHADER_RESOURCE_VIEW_DESC d = { DXGI_FORMAT_X24_TYPELESS_G8_UINT, D3D11_SRV_DIMENSION_TEXTURE2D, { 0 } };
+    ID3D11ShaderResourceView* v = NULL;
+    d.Texture2D.MipLevels = 1;
+    if (depth_buffer) ID3D11Device_CreateShaderResourceView(s->device, (ID3D11Resource*)depth_buffer, &d, &v);
+    if (!v) roundtrip_note("the weapon's stencil cannot be read, so the weapon gets the motion of the world");
+    return v;
+}
+
+// Fills the motion slot for a picture seen by "now". Returns the flags for the helper.
+static UINT draw_motion(session* s, const scene_inputs* in, const camera* now, int cut)
+{
+    static const float none[4] = { 0, 0, 0, 0 }, grey[4] = { 0.18f, 0.18f, 0.18f, 1 };
+    motion_constants k = { 0 };
+    const char* why = NULL;
+    ID3D11ShaderResourceView* stencil;
+    // Nothing came back for some time: the old picture is of no use, however little the camera moved.
+    if (g_beforeAt && GetTickCount64() - g_beforeAt > 300) forget("a pause");
+    if (g_beforeAt && cut) forget("a camera cut, says the game");
+    if (g_beforeAt && camera_jumped(now, &g_before, &why)) forget(why);
+    if (g_beforeAt && !camera_reproject(now, &g_before, k.reproject)) forget("a matrix without an inverse");
+    if (!g_beforeAt || !g_cfg.motion) {
+        ID3D11DeviceContext_ClearRenderTargetView(s->context, s->motion, g_cfg.show_motion ? grey : none);
+        return g_beforeAt ? 0 : DSF_DLSS5_FRAME_RESET;
+    }
+    k.size[0] = (float)s->width; k.size[1] = (float)s->height;
+    k.jitter[0] = now->jitter[0]; k.jitter[1] = now->jitter[1];
+    stencil = stencil_view(s, in->depth_buffer);
+    motion_draw(&s->pass, s->context, s->motion, in->depth_view, stencil, &k, g_cfg.show_motion);
+    DROP(stencil);
+    return 0;
+}
+
+// ---- one frame ----------------------------------------------------------
 
 #define COPY(to, from) ID3D11DeviceContext_CopyResource(s->context, (ID3D11Resource*)(to), (ID3D11Resource*)(from))
 
-// Returns why the picture was not replaced, or NULL. Uses only copies and the two fences, which
-// change no state of the context. A texture may be bound for reading or drawing while it is copied.
-static const char* send_frame(session* s, const scene_inputs* in)
+// Returns why the picture was not replaced, or NULL. Copies and fences change no state of the context,
+// and motion_draw puts back what it changes. A texture may be bound for reading or drawing while it is copied.
+static const char* send_frame(session* s, const scene_inputs* in, const camera* now, int cut)
 {
     DsfDlss5Frame f = { 0 };
     DsfDlss5FrameAck a = { 0 };
@@ -355,18 +435,23 @@ static const char* send_frame(session* s, const scene_inputs* in)
     double t, limit = g_cfg.rt_timeout_ms;
     UINT64 n = ++s->frame;
 
-    COPY(s->slot[DSF_DLSS5_SLOT_COLOR], in->color);
+    if (!g_cfg.show_motion) COPY(s->slot[DSF_DLSS5_SLOT_COLOR], in->color);
     COPY(s->slot[DSF_DLSS5_SLOT_DEPTH], in->depth);
-    // Motion vectors go here: slot DSF_DLSS5_SLOT_MOTION, with f.jitter, f.mv_scale and RESET.
+    if (now) {
+        f.flags = draw_motion(s, in, now, cut);
+        f.jitter[0] = now->jitter[0];
+        f.jitter[1] = now->jitter[1];
+    }
     if (FAILED(ID3D11DeviceContext4_Signal(s->context4, s->in, n))) return "the fence cannot be signalled";
     ID3D11DeviceContext_Flush(s->context);
 
     f.frame = n;
-    f.flags = DSF_DLSS5_FRAME_BYPASS | DSF_DLSS5_FRAME_GPU_TIME;
+    f.flags |= DSF_DLSS5_FRAME_GPU_TIME | (g_cfg.runtime ? 0 : DSF_DLSS5_FRAME_BYPASS);
     f.feature = DSF_DLSS5_FEATURE_DLAA;
     f.mv_scale[0] = f.mv_scale[1] = 1;
-    // The first frame of a session also pays for making the textures resident.
-    if (n == 1 && limit < 500) limit = 500;
+    g_last = f;
+    // The first frame of a session also pays for making the textures resident and for starting DLSS.
+    if (n == 1 && limit < 1000) limit = 1000;
     t = now_ms();
     why = helper_ask(&s->helper, DSF_DLSS5_MSG_FRAME, &f, sizeof f, DSF_DLSS5_MSG_FRAME_ACK, &a, sizeof a, limit);
     t = now_ms() - t;
@@ -381,7 +466,19 @@ static const char* send_frame(session* s, const scene_inputs* in)
     if (reached < n || reached == ~0ull) return "the helper's fence is not where it should be";
     if (FAILED(ID3D11DeviceContext4_Wait(s->context4, s->out, n))) return "the fence cannot be waited for";
     COPY(in->color, s->slot[DSF_DLSS5_SLOT_OUTPUT]);
-    count_time(t, a.gpu_ms);
+    count_time(&g_time.wait, t);
+    if (a.gpu_ms > 0) g_time.helper_gpu += a.gpu_ms;
+    if (f.flags & DSF_DLSS5_FRAME_RESET) g_time.resets++;
+    if (now) {
+        g_before = *now;
+        g_beforeAt = GetTickCount64();
+        if (g_on) camera_jitter(1);
+        if (dlaa_trace_state() == 2)
+            logf_("trace: this frame has jitter %.4f, %.4f and %s", f.jitter[0], f.jitter[1],
+                  f.flags & DSF_DLSS5_FRAME_RESET ? "no history" : "motion vectors");
+    }
+    g_cameBack = 1;
+    g_backCount++;
     if (n == 1) logf_("roundtrip: the first frame came back after %.2f ms", t);
     return NULL;
 }
@@ -404,13 +501,13 @@ static void compare_one(session* s, const char* what, ID3D11Texture2D* a, ID3D11
     logf_("compare: %s: %u of %u pixels differ, largest difference %g", what, c.different, c.pixels, c.worst);
 }
 
-static const char* compared_frame(session* s, const scene_inputs* in)
+static const char* compared_frame(session* s, const scene_inputs* in, const camera* now, int cut)
 {
     ID3D11Texture2D* before = keep_copy(s, in->color);
-    const char* why = send_frame(s, in);
+    const char* why = send_frame(s, in, now, cut);
     if (why) logf_("compare: this frame did not come back");
     else {
-        compare_one(s, "picture before and after", before, in->color);
+        compare_one(s, g_cfg.runtime ? "picture before and after DLAA" : "picture before and after", before, in->color);
         compare_one(s, "depth here and in the helper's texture", s->slot[DSF_DLSS5_SLOT_DEPTH], in->depth);
     }
     DROP(before);
@@ -422,16 +519,29 @@ static void one_frame(session* s, const scene_inputs* in)
     ID3D11Predicate* predicate = NULL;
     BOOL value = FALSE;
     const char* why;
+    camera now;
+    int cut = 0, known = g_cfg.camera && camera_current(&now, &cut);
     if (in->device != s->device || in->context != s->context) { leave("the game has another device", CHANGED); return; }
     if (in->width != s->width || in->height != s->height) { leave(k_resized, CHANGED); return; }
+    if (!g_on && (!known || (now.jitter[0] == 0 && now.jitter[1] == 0))) return;   // the last ones after switching off
+    if (g_cfg.camera && !known) {
+        // Better no DLAA than one with the matrices of another frame.
+        g_time.lost++;
+        camera_jitter(0);
+        // Going on and off all the time would make the picture shake.
+        if (g_beforeAt && (g_trust -= 10) < -300) { g_trust = 0; leave("the camera of too many frames is not known", OFF); }
+        forget("a frame without a known camera");
+        return;
+    }
+    if (g_trust < 100) g_trust++;
     // Copies obey a predicate too: the game's picture would stay, but ours would be old.
     ID3D11DeviceContext_GetPredication(s->context, &predicate, &value);
     if (predicate) ID3D11DeviceContext_SetPredication(s->context, NULL, FALSE);
     if (g_compare && dlaa_trace_state() != 2) {   // not in a frame that is being traced
         g_compare = 0;
-        why = compared_frame(s, in);
+        why = compared_frame(s, in, known ? &now : NULL, cut);
     }
-    else why = send_frame(s, in);
+    else why = send_frame(s, in, known ? &now : NULL, cut);
     if (predicate) {
         ID3D11DeviceContext_SetPredication(s->context, predicate, value);
         ID3D11Predicate_Release(predicate);
@@ -449,7 +559,7 @@ void roundtrip_frame(const scene_inputs* in)
     EnterCriticalSection(&g_lock);
     __try {
         if (g_state == IDLE) {
-            if (GetTickCount64() >= g_notBefore) ask_for_session(in);
+            if (g_on && GetTickCount64() >= g_notBefore) ask_for_session(in);
         }
         else if (g_state == READY) one_frame(&g_s, in);
     }
@@ -460,15 +570,20 @@ void roundtrip_frame(const scene_inputs* in)
 // ---- switches -----------------------------------------------------------
 
 int roundtrip_enabled(void) { return g_enabled; }
-int roundtrip_wanted(void) { return g_enabled && g_on; }
+int roundtrip_wanted(void) { return g_enabled && (g_on || g_drain); }
 
 void roundtrip_enable(void)
 {
     InitializeCriticalSection(&g_lock);
+    InitializeCriticalSection(&g_noteLock);
     g_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     g_on = g_enabled = g_wake != NULL;
-    logf_("roundtrip: on, copies only; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.rt_key, g_cfg.rt_timeout_ms,
-          g_cfg.rt_min_free_mb);
+    logf_("roundtrip: on, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.runtime ? "DLAA" : "copies only", g_cfg.rt_key,
+          g_cfg.rt_timeout_ms, g_cfg.rt_min_free_mb);
+    if (g_cfg.camera)
+        logf_("dlaa: preset %c, jitter %s, motion vectors %s%s, fixed jitter %g, %g", 'A' + g_cfg.preset - 1,
+              g_cfg.jitter ? "on" : "off", g_cfg.motion ? "on" : "off", g_cfg.show_motion ? " and shown instead of the picture" : "",
+              g_cfg.fixed_jitter[0], g_cfg.fixed_jitter[1]);
 }
 
 void __cdecl dlaa_roundtrip_switch(int on)
@@ -478,26 +593,61 @@ void __cdecl dlaa_roundtrip_switch(int on)
     g_on = on == 1;
     g_failures = 0;
     g_notBefore = 0;
-    if (on == 2) leave(k_switched, OFF);
+    camera_jitter(0);
+    if (on == 1) forget("switched on");
+    else if (g_cfg.camera && g_state == READY) g_drain = 3;
+    if (on == 2) { g_drain = 0; leave(k_switched, OFF); }
     logf_("roundtrip: switched %s", on == 1 ? "on" : "off");
     LeaveCriticalSection(&g_lock);
 }
 
 int __cdecl dlaa_roundtrip_state(void) { return g_state; }
 DWORD __cdecl dlaa_roundtrip_helper(void) { return g_helperPid; }
+UINT __cdecl dlaa_roundtrip_last(void* frame, UINT size)
+{
+    memcpy(frame, &g_last, size < sizeof g_last ? size : sizeof g_last);
+    return g_backCount;
+}
+ID3D11Texture2D* __cdecl dlaa_roundtrip_texture(int slot) { return g_state == READY ? g_s.slot[slot] : NULL; }
+
+// Whole frames, with the round trip and switched off, so that one session shows what it costs.
+static void time_frame(void)
+{
+    static double last;
+    static int was;
+    double t = now_ms();
+    int is = g_cameBack ? 1 : !g_on ? 2 : 0;   // 0: starting, loading, no scene
+    if (is && is == was && last > 0 && t - last < 500) {
+        EnterCriticalSection(&g_lock);
+        count_time(is == 1 ? &g_time.on : &g_time.off, t - last);
+        LeaveCriticalSection(&g_lock);
+    }
+    last = t;
+    was = is;
+}
 
 void roundtrip_frame_end(void)
 {
+    static int polled;
+    SHORT key;
     int down;
-    if (!g_enabled || !g_cfg.rt_key) return;
-    down = (GetAsyncKeyState(g_cfg.rt_key) & 0x8000) != 0;
-    if (down && !g_keyDown) {
+    if (!g_enabled) return;
+    time_frame();
+    if (!g_cameBack) camera_jitter(0);
+    g_cameBack = 0;
+    if (g_drain > 0) g_drain--;
+    if (!g_cfg.rt_key) return;
+    // The lowest bit is a press since the last look, also when the key is up again. The first one may be old.
+    key = GetAsyncKeyState(g_cfg.rt_key);
+    down = (key & 0x8000) != 0;
+    if (!g_keyDown && (down || (key & 1)) && polled) {
         DWORD pid = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), &pid);
         // The helper stays, so that on and off can be compared at once.
         if (pid == GetCurrentProcessId()) dlaa_roundtrip_switch(!g_on);
     }
     g_keyDown = down;
+    polled = 1;
 }
 
 void roundtrip_resize(void)

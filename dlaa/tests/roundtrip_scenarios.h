@@ -14,6 +14,14 @@ static void install_helper(const char* folder, const char* name)
     strcat_s(to, MAX_PATH, "\\dsf-dlss5-helper.exe");
     DeleteFileA(to);
     if (!strcmp(name, "rt-missing")) return;
+    // DLSS itself: the real file from the test folder, or something else with its name.
+    sprintf_s(from, MAX_PATH, "%s\\dlaa\\nvngx_dlss.dll", folder);
+    DeleteFileA(from);
+    if (!strcmp(name, "dlaa-refused")) {
+        char wrong[MAX_PATH];
+        sprintf_s(wrong, MAX_PATH, "%s\\bioshock_infinite_dlaa.asi", g_folder);
+        CopyFileA(wrong, from, FALSE);
+    }
     if (!strcmp(name, "rt-wrong")) GetModuleFileNameA(NULL, from, MAX_PATH);   // a program that ends at once
     else sprintf_s(from, MAX_PATH, "%s\\dlaa\\dsf-dlss5-helper.exe", g_folder);
     CopyFileA(from, to, FALSE);
@@ -69,6 +77,7 @@ static struct {
     ID3D11ShaderResourceView* view[2];
     ID3D11Predicate* predicate;
     unsigned short* pixels;                // what the game drew: other bits in every frame
+    void (*camera)(scene* s);              // dlaa_scenarios.h: the camera, depth and stencil
     int up, exact, wrong, same_state, frames, tamper;
     double longest;                        // time in the hook, ms
 } rt;
@@ -157,6 +166,8 @@ static void rt_part(scene* s)
     if (rt.predicate) ID3D11DeviceContext_SetPredication(c, NULL, FALSE);
     ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)s->hdrCopy, 0, NULL, rt.pixels, s->w * 8, 0);
     ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)rt.depth, 0, NULL, rt.pixels, s->w * 4, 0);
+
+    if (rt.camera) rt.camera(s);
 
     // An earlier draw with another shader leaves its textures behind.
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rt.target, NULL);

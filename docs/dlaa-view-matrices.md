@@ -345,6 +345,12 @@ base, so compare them after adding `g_base - 0x400000`, or skip them.
 At `0x4951C0` the first three instructions are 6 bytes and have no relative addresses, so a 5-byte
 jump fits.
 
+## What the plugin does with it
+
+`dlaa/game/camera.c` acts after the call at `0x4A54F6`, not with a jump in the constructor: one caller, four bytes. It
+patches the seven matrices in the table of section 3, and takes the frame's view from RHISetViewParameters by address and
+matrix bytes. The motion vectors use its own copies from before the patch. It reads the cut flag at that moment.
+
 ## To confirm at runtime
 
 Checked with the traces of 2026-12-22 ([dlaa-frame.md](dlaa-frame.md)):

@@ -8,6 +8,7 @@
 // other mod knows this table, and the context keeps its own.
 
 #include "insert_point.h"
+#include "camera.h"
 #include "game_build.h"
 #include "roundtrip.h"
 #include "shader_store.h"
@@ -32,6 +33,8 @@ static draw_up_t o_draw_up;
 static void* g_next;           // the pixel shader above is set and has not drawn yet
 static int g_done;             // this frame has had its draw
 static UINT g_width, g_height;
+static ID3D11Texture2D* g_depth_buffer;   // of this frame only: a reference would stop a resize
+static int g_looked;
 
 // ---- the textures -------------------------------------------------------
 
@@ -55,6 +58,37 @@ static int is_plain(const D3D11_TEXTURE2D_DESC* d, DXGI_FORMAT format)
            d->ArraySize == 1 && d->SampleDesc.Count == 1 && d->Usage == D3D11_USAGE_DEFAULT;
 }
 
+// The game's depth buffer, whose stencil marks the weapon. At the insert point it is not bound any
+// more, so it is taken from an earlier draw of the same frame, once the scene's camera is in use. In
+// the traces there is one such texture of this size.
+static void find_depth_buffer(renderer* r)
+{
+    ID3D11DepthStencilView* v = NULL;
+    ID3D11Resource* resource = NULL;
+    ID3D11Texture2D* t = NULL;
+    D3D11_TEXTURE2D_DESC d;
+    g_looked++;
+    if (!r->context) return;
+    ID3D11DeviceContext_OMGetRenderTargets(r->context, 0, NULL, &v);
+    if (!v) return;
+    ID3D11DepthStencilView_GetResource(v, &resource);
+    ID3D11DepthStencilView_Release(v);
+    if (!resource) return;
+    ID3D11Resource_QueryInterface(resource, &IID_ID3D11Texture2D, (void**)&t);
+    ID3D11Resource_Release(resource);
+    if (!t) return;
+    ID3D11Texture2D_GetDesc(t, &d);
+    if (is_plain(&d, DXGI_FORMAT_R24G8_TYPELESS) && d.BindFlags & D3D11_BIND_SHADER_RESOURCE) g_depth_buffer = t;
+    else ID3D11Texture2D_Release(t);
+}
+
+static void drop_depth_buffer(void)
+{
+    if (g_depth_buffer) ID3D11Texture2D_Release(g_depth_buffer);
+    g_depth_buffer = NULL;
+    g_looked = 0;
+}
+
 // The bytecode behind the hash (554103251cc8923d) reads the scene from slot 0 and depth from slot 1.
 // The other slots hold leftovers of earlier draws, so nothing else is looked at.
 static void scene_ready(renderer* r, void* shader, const char* draw)
@@ -75,6 +109,8 @@ static void scene_ready(renderer* r, void* shader, const char* draw)
     in.context = c;
     in.width = g_width;
     in.height = g_height;
+    in.depth_view = view[1];
+    in.depth_buffer = g_depth_buffer;
     in.color = texture_of(view[0], &color);
     in.depth = texture_of(view[1], &depth);
     if (!told) {
@@ -92,6 +128,7 @@ static void scene_ready(renderer* r, void* shader, const char* draw)
     if (in.depth) ID3D11Texture2D_Release(in.depth);
     if (view[0]) ID3D11ShaderResourceView_Release(view[0]);
     if (view[1]) ID3D11ShaderResourceView_Release(view[1]);
+    drop_depth_buffer();
 }
 
 static void before_draw(renderer* r, const char* draw)
@@ -119,6 +156,7 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
 
 static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i)
 {
+    if (g_cfg.camera && !g_depth_buffer && !g_done && g_looked < 500 && camera_seen()) find_depth_buffer(r);
     if (g_next) before_draw(r, "DrawIndexedPrimitive");
     o_draw(r, edx, a, b, c, d, e, f, g, h, i);
 }
@@ -135,6 +173,8 @@ void insert_point_frame_end(UINT width, UINT height)
     g_done = 0;
     g_width = width;
     g_height = height;
+    drop_depth_buffer();
+    camera_frame_end(width, height);
 }
 
 #define TABLE 0xF6B7DC

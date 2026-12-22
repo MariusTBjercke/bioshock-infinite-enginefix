@@ -3,7 +3,8 @@
 // Nothing in dxgi.dll or d3d11.dll is hooked. The hooks are slots in the function table of the
 // game's own Direct3D 11 renderer, in the exe's data (docs/dlaa-present-device.md): the end of a
 // frame, resizing, and making shaders and input layouts. During a trace there is one more hook,
-// see below. With [roundtrip] enabled=1 insert_point.c hooks three more slots of the same table.
+// see below. With [roundtrip] enabled=1 insert_point.c hooks three more slots of the same table, and with
+// DLAA camera.c another one and a call in the exe.
 //
 // Why not Present or the device, where everybody hooks? The first version put its function in the
 // Present slot of the swap chain's table. Steam's overlay hooks two things when a swap chain is
@@ -27,6 +28,7 @@
 // If somebody makes a circle all the same, the depth counters here and in trace_context.c break it.
 
 #include "d3d_hooks.h"
+#include "camera.h"
 #include "game_build.h"
 #include "insert_point.h"
 #include "roundtrip.h"
@@ -101,8 +103,8 @@ static void __fastcall end_frame(renderer* r, void* edx, viewport* v, int presen
             if (ours) trace_frame_end();
             o_end_frame(r, edx, v, present, vsync);
             if (ours) {
-                insert_point_frame_end(v->width, v->height);
                 roundtrip_frame_end();
+                insert_point_frame_end(v->width, v->height);
             }
             if (ours) trace_frame_begin(r->device, r->context, v->swap);
         }
@@ -206,5 +208,6 @@ void d3d_hooks_install(void)
     if (!game_build_known()) return;
     shaders_init();
     if (!game_slots_patch(k_slots, sizeof k_slots / sizeof k_slots[0])) return;
-    if (g_cfg.rt_enabled && insert_point_install()) roundtrip_enable();
+    if (!g_cfg.rt_enabled || (g_cfg.camera && !camera_install())) return;
+    if (insert_point_install()) roundtrip_enable();
 }

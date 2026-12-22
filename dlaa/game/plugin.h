@@ -20,6 +20,13 @@ typedef struct {
     int rt_min_free_mb;  // [roundtrip] min_free_mb
     int rt_retry_seconds;   // [roundtrip] retry_seconds
     uint64_t rt_shader;  // [roundtrip] shader
+    // From [roundtrip] bypass and [dlaa], see read_dlaa in plugin.c
+    int camera;          // read the camera and draw motion vectors
+    int runtime;         // the helper runs DLSS; otherwise it copies
+    int jitter, motion;  // 0: left out, to find faults
+    int show_motion;     // the motion vectors instead of the picture
+    float fixed_jitter[2];   // pixels, instead of the usual jitter
+    int preset;          // 11 is K
 } config;
 
 extern config g_cfg;

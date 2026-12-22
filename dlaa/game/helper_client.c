@@ -84,6 +84,14 @@ int helper_installed(void)
     return GetFileAttributesA(exe) != INVALID_FILE_ATTRIBUTES;
 }
 
+int helper_has_runtime(void)
+{
+    char path[MAX_PATH];
+    if (strlen(g_dir) > MAX_PATH - 40) return 0;
+    sprintf_s(path, MAX_PATH, "%s\\" HELPER_FOLDER "\\nvngx_dlss.dll", g_dir);
+    return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+}
+
 // Hidden, by its full path, and with a single handle of ours: one to the game itself, with which
 // it takes the shared textures out and sees the game end.
 static int create_process(helper* h, const char* options)

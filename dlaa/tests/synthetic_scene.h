@@ -29,6 +29,17 @@ struct Frame {
 // frame is the index along the camera path; jitter is in pixels.
 void Render(uint32_t width, uint32_t height, int frame, float jitterX, float jitterY, Frame* out);
 
+// The camera of a frame: position, right, up, forward; vertical field of view as tan(half).
+struct View {
+  float position[3], right[3], up[3], forward[3];
+  float tanHalf, nearZ, farZ;
+};
+View ViewAt(int frame);
+
+// Another way through the scene, at an even speed: 0 the usual one, 1 still, 2 turning, 3 sideways,
+// 4 turning by a fifth of a pixel in each frame.
+void SetPath(int path);
+
 // Halton (2, 3) sample minus 0.5, the jitter sequence Remix and the DLSS samples use.
 void HaltonJitter(int index, float* x, float* y);
 

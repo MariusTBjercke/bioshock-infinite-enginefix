@@ -80,6 +80,21 @@ the function.
 - So the first hook compares the pixel shader's hash, and the draw hooks look at one variable. The bytecode of
   `554103251cc8923d` has `FilterTexture` in slot 0 and `SceneDepthTexture` in slot 1.
 
+## Camera: the call and the slot for DLAA
+
+Hooked with `bypass=0` or a debug setting of `[dlaa]`, all or none, after the build and the bytes were checked.
+
+| Where | RVA | What | Bytes |
+|---|---|---|---|
+| Call in BeginRenderingViewFamily | `0x4A54F6` | Makes the scene renderer (`0x4951C0`, `ret 0Ch`). Returns to `0x4A54FB`. | from `0x4A54F2`: `8B CA 50 57 E8 C5 FC FE FF` |
+| Slot `+0x1AC` | `0x652620` | RHISetViewParameters (view, matrix, origin), `ret 0Ch` | `55 8B EC 83 E4 F0 81 EC` |
+
+- Only the target of this one call is changed (4 bytes). The constructor's other callers, `0x4A5619` (a family without
+  a scene), `0x4AB93D` and `0x3E7797` (captures), are left alone, so captures get no jitter. Shadows do not come this way.
+- The slot tells which view the drawing thread uses. It passes everything on.
+
+## Why not the context
+
 The other way would have been our own function table on the context in every frame. It costs something at every draw
 and has to come off before Present each time. This way does not touch the context at all.
 
