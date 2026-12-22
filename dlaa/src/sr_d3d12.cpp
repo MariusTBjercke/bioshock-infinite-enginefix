@@ -55,7 +55,7 @@ bool SrD3D12::Initialize(NgxD3D12& ngx, const VerifiedRuntime& runtime) {
 }
 
 bool SrD3D12::CreateFeature(ID3D12GraphicsCommandList* list, uint32_t width, uint32_t height, int preset,
-                            uint32_t outWidth, uint32_t outHeight, uint32_t quality, bool ldr) {
+                            uint32_t outWidth, uint32_t outHeight, uint32_t quality, bool ldr, bool autoExposure) {
   ReleaseFeature();
   if (params_ == nullptr) {
     error_ = "CreateFeature before Initialize";
@@ -73,7 +73,7 @@ bool SrD3D12::CreateFeature(ID3D12GraphicsCommandList* list, uint32_t width, uin
   create.Feature.InPerfQualityValue = dlaa ? NVSDK_NGX_PerfQuality_Value_DLAA : static_cast<NVSDK_NGX_PerfQuality_Value>(quality);
   create.InFeatureCreateFlags =
       NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
-      (ldr ? 0 : NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure);
+      (ldr ? 0 : NVSDK_NGX_DLSS_Feature_Flags_IsHDR | (autoExposure ? NVSDK_NGX_DLSS_Feature_Flags_AutoExposure : 0));
   for (const char* hint : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
                            NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance}) {
     NVSDK_NGX_Parameter_SetUI(params_, hint, static_cast<unsigned int>(preset));
@@ -113,6 +113,8 @@ bool SrD3D12::Evaluate(ID3D12GraphicsCommandList* list, const SrResources& r, co
   eval.InMVScaleX = s.mvScale[0];
   eval.InMVScaleY = s.mvScale[1];
   eval.InReset = s.reset ? 1 : 0;
+  eval.pInExposureTexture = s.exposure;
+  eval.InExposureScale = s.exposureScale;
   eval.InRenderSubrectDimensions = {width_, height_};
   const NVSDK_NGX_Result result = NGX_D3D12_EVALUATE_DLSS_EXT(list, feature_, params_, &eval);
   if (NVSDK_NGX_FAILED(result)) return Fail("NGX_D3D12_EVALUATE_DLSS_EXT (DLAA)", result);

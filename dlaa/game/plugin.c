@@ -65,11 +65,11 @@ static uint64_t ini_hash(const char* sec, const char* key, const char* def)
     return _strtoui64(text, NULL, 16);
 }
 
-static float ini_float(const char* sec, const char* key, float most)
+static float ini_float(const char* sec, const char* key, const char* def, float most)
 {
     char text[32];
     float v;
-    GetPrivateProfileStringA(sec, key, "0", text, sizeof text, g_ini);
+    GetPrivateProfileStringA(sec, key, def, text, sizeof text, g_ini);
     v = (float)atof(text);
     return v < -most ? -most : v > most ? most : v == v ? v : 0;
 }
@@ -80,9 +80,12 @@ static void read_dlaa(void)
     int bypass = ini_int("roundtrip", "bypass", 1, 0, 1), copy = ini_int("dlaa", "debug_copy", 0, 0, 1), looks;
     GetPrivateProfileStringA("dlaa", "preset", "K", preset, sizeof preset, g_ini);
     g_cfg.preset = preset[0] == 'L' || preset[0] == 'l' ? 12 : preset[0] == 'M' || preset[0] == 'm' ? 13 : 11;
+    g_cfg.exposure = ini_float("dlaa", "exposure", "0.25", 10);
+    if (g_cfg.exposure < 0.01f) g_cfg.exposure = 0.01f;   // less, and dark places lose their steps
+    g_cfg.exposure_key = ini_key("dlaa", "exposure_key", "0x6D");
     g_cfg.show_motion = ini_int("dlaa", "debug_motion", 0, 0, 1);
-    g_cfg.fixed_jitter[0] = ini_float("dlaa", "debug_jitter_x", 200);
-    g_cfg.fixed_jitter[1] = ini_float("dlaa", "debug_jitter_y", 200);
+    g_cfg.fixed_jitter[0] = ini_float("dlaa", "debug_jitter_x", "0", 200);
+    g_cfg.fixed_jitter[1] = ini_float("dlaa", "debug_jitter_y", "0", 200);
     looks = g_cfg.show_motion || g_cfg.fixed_jitter[0] != 0 || g_cfg.fixed_jitter[1] != 0;
     g_cfg.camera = !bypass || looks;
     g_cfg.runtime = !bypass && !looks && !copy;

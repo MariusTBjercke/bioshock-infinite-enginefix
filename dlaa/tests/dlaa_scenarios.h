@@ -669,10 +669,10 @@ static int dlaa_bytes(void)
 
 // The right way, no anti-aliasing at all, parts left out, and faults: the numbers have to show them.
 enum { RIGHT, NONE, NO_MOTION, NO_JITTER, JITTER_REVERSED, JITTER_LATE, MOTION_REVERSED, JITTER_FLIPPED, WAYS,
-       PRESET_L = WAYS, PRESET_M, CAMERA_ONLY, ALL_WAYS };   // the last ones only when asked for: real 1 8 hardware
+       PRESET_L = WAYS, PRESET_M, CAMERA_ONLY, PLAIN_EXPOSURE, ALL_WAYS };   // the last ones only when asked for: real 1 8 hardware
 static const char* const k_ways[ALL_WAYS] = { "DLAA", "no anti-aliasing", "without motion vectors", "without jitter",
     "fault: jitter reversed", "fault: jitter of the frame before", "fault: motion reversed", "fault: jitter upside down",
-    "DLAA, preset L", "DLAA, preset M", "characters with the camera's motion" };
+    "DLAA, preset L", "DLAA, preset M", "characters with the camera's motion", "DLSS's own exposure" };
 static const char* const k_paths[] = { "", "still", "turning", "sideways", "slow turn", "someone walks by", "the same, moving" };
 static void walker_open(scene* s);                // character_scenarios.h
 static void walker_draw(scene* s);
@@ -732,10 +732,10 @@ static void write_picture(const char* name, const float* p)
 // One camera, one way. Returns the error in thousandths of a step of 255, or 0 for a failure.
 static int dlaa_real(int path, int way)
 {
-    static const char* const k_ini[ALL_WAYS] = { "", "", "no_motion=1", "no_jitter=1", "", "", "", "", "preset=L", "preset=M", "characters=0" };
+    static const char* const k_ini[ALL_WAYS] = { "", "", "no_motion=1", "no_jitter=1", "", "", "", "", "preset=L", "preset=M", "characters=0", "exposure=1" };
     enum { W = REAL_W, H = REAL_H, N = REAL_W * REAL_H };
     scene s;
-    char name[64];
+    char name[64], value[16] = "1", line[32];
     D3D11_MAPPED_SUBRESOURCE m;
     double error = 0, end, xx = 0, xy = 0, yy = 0, dx = 0, dy = 0, fine = 0, fine_ref = 0;
     float *reference = (float*)calloc(N * 4, 4), *one = (float*)malloc(N * 16), *z = (float*)malloc(N * 4), *got = (float*)malloc(N * 12);
@@ -757,7 +757,9 @@ static int dlaa_real(int path, int way)
         g_linear = (float*)malloc(N * 16);
         g_realDepth = (float*)malloc(N * 4);
         game_build();
-        cam_ini(0, k_ini[way]);
+        GetEnvironmentVariableA("EXPOSURE", value, sizeof value);   // another one for "DLSS's own exposure"
+        sprintf_s(line, sizeof line, "exposure=%s", value);
+        cam_ini(0, way == PLAIN_EXPOSURE ? line : k_ini[way]);
         load_plugin();
         cam_scene(&s, W, H);
         rt.camera = draw_real;

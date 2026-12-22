@@ -24,6 +24,8 @@ struct SrSettings {
   bool reset = false;
   float jitter[2] = {0.0f, 0.0f};   // render pixels, -0.5..0.5, the motion vectors' convention
   float mvScale[2] = {1.0f, 1.0f};  // multiplies the motion vectors into pixels
+  float exposureScale = 1.0f;       // DLSS.Exposure.Scale, multiplies the exposure
+  ID3D12Resource* exposure = nullptr;  // 1x1 R32_FLOAT, for a feature made without autoExposure
 };
 
 // Inputs in D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, output in
@@ -51,7 +53,8 @@ class SrD3D12 {
   // Records feature creation into list (input = output = width x height, the DLAA quality
   // mode, IsHDR | MVLowRes | AutoExposure). preset 0 means K. Execute the list before Evaluate.
   bool CreateFeature(ID3D12GraphicsCommandList* list, uint32_t width, uint32_t height, int preset,
-                     uint32_t outWidth = 0, uint32_t outHeight = 0, uint32_t quality = 0, bool ldr = false);
+                     uint32_t outWidth = 0, uint32_t outHeight = 0, uint32_t quality = 0, bool ldr = false,
+                     bool autoExposure = true);
   bool Evaluate(ID3D12GraphicsCommandList* list, const SrResources& resources, const SrSettings& settings);
   void ReleaseFeature();
   void Shutdown();

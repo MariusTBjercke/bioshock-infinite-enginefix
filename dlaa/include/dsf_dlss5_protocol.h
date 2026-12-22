@@ -232,7 +232,7 @@ typedef struct DsfDlss5Frame {
   float structure_strength;  // 0..1, Remix default 0.7
   float skin_strength;       // 0..1, Remix default 0.5 (only with AUTO_MASK)
   uint32_t feature;          // DsfDlss5Feature
-  uint32_t reserved;
+  float exposure_scale;      // DLAA: DLSS.Exposure.Scale, on top of the automatic exposure; 0 = 1
 } DsfDlss5Frame;
 
 typedef struct DsfDlss5Error {

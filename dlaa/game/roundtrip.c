@@ -55,10 +55,10 @@ static session g_s;
 static const char* g_why;           // the reason for CLOSING
 static int g_closeKind;
 static ULONGLONG g_notBefore;       // no new session before this GetTickCount64
-static int g_failures, g_threadStarted, g_keyDown, g_helloed;
+static int g_failures, g_threadStarted, g_helloed;
 static UINT g_left, g_timeouts;     // frames left alone after a failure, for the summary
 static UINT g_freeMb;
-static struct { timing wait, off, on; double helper_gpu; UINT resets, lost; } g_time;   // off, on: whole frames
+static struct { timing wait, off, on; double helper_gpu; UINT resets, lost, no_stencil; } g_time;   // off, on: whole frames
 static volatile DWORD g_helperPid;
 
 // Only the drawing thread:
@@ -69,6 +69,7 @@ static volatile LONG g_drain;        // frames that may still have jitter after 
 static int g_trust;                  // sinks when frames come without a known camera
 static DsfDlss5Frame g_last;
 static UINT g_backCount;
+static int g_plainExposure;          // the key asked for DLSS's own exposure
 
 // How a session ends: try again after a pause (a limited number of times), start anew at once
 // because the game changed something, or stay off until the key is pressed.
@@ -277,7 +278,7 @@ static double part_below(const timing* t, double part)
 
 static void summary(void)
 {
-    static struct { timing wait, off, on; double helper_gpu; UINT resets, lost; } t;   // only our thread comes here
+    static struct { timing wait, off, on; double helper_gpu; UINT resets, lost, no_stencil; } t;   // only our thread comes here
     UINT left, timeouts;
     EnterCriticalSection(&g_lock);
     memcpy(&t, &g_time, sizeof t);
@@ -290,7 +291,7 @@ static void summary(void)
               "%u timeouts and %u failures so far, %u MB of address space free", t.wait.frames, part_below(&t.wait, 0.5),
               part_below(&t.wait, 0.99), t.wait.worst, t.helper_gpu / t.wait.frames, timeouts, left, g_freeMb);
     if (t.wait.frames && g_cfg.camera)
-        logf_("roundtrip: history dropped %u times, %u frames without a known camera", t.resets, t.lost);
+        logf_("roundtrip: history dropped %u times, %u frames without a known camera, %u without the weapon's stencil", t.resets, t.lost, t.no_stencil);
     if (g_cfg.characters) {
         characters_count n;
         characters_counted(&n);
@@ -404,7 +405,10 @@ static ID3D11ShaderResourceView* stencil_view(session* s, ID3D11Texture2D* depth
     ID3D11ShaderResourceView* v = NULL;
     d.Texture2D.MipLevels = 1;
     if (depth_buffer) ID3D11Device_CreateShaderResourceView(s->device, (ID3D11Resource*)depth_buffer, &d, &v);
-    if (!v) roundtrip_note("the weapon's stencil cannot be read, so the weapon gets the motion of the world");
+    if (!v) {
+        g_time.no_stencil++;
+        roundtrip_note("the weapon's stencil cannot be read, so the weapon gets the motion of the world");
+    }
     return v;
 }
 
@@ -461,6 +465,7 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
     f.flags |= DSF_DLSS5_FRAME_GPU_TIME | (g_cfg.runtime ? 0 : DSF_DLSS5_FRAME_BYPASS);
     f.feature = DSF_DLSS5_FEATURE_DLAA;
     f.mv_scale[0] = f.mv_scale[1] = 1;
+    f.exposure_scale = g_plainExposure ? 1 : g_cfg.exposure;
     g_last = f;
     // The first frame of a session also pays for making the textures resident and for starting DLSS.
     if (n == 1 && limit < 1000) limit = 1000;
@@ -594,9 +599,9 @@ void roundtrip_enable(void)
     logf_("roundtrip: on, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.runtime ? "DLAA" : "copies only", g_cfg.rt_key,
           g_cfg.rt_timeout_ms, g_cfg.rt_min_free_mb);
     if (g_cfg.camera)
-        logf_("dlaa: preset %c, jitter %s, motion vectors %s%s, fixed jitter %g, %g", 'A' + g_cfg.preset - 1,
+        logf_("dlaa: preset %c, jitter %s, motion vectors %s%s, fixed jitter %g, %g, exposure %g (key 0x%02X)", 'A' + g_cfg.preset - 1,
               g_cfg.jitter ? "on" : "off", g_cfg.motion ? "on" : "off", g_cfg.show_motion ? " and shown instead of the picture" : "",
-              g_cfg.fixed_jitter[0], g_cfg.fixed_jitter[1]);
+              g_cfg.fixed_jitter[0], g_cfg.fixed_jitter[1], g_cfg.exposure, g_cfg.exposure_key);
 }
 
 void __cdecl dlaa_roundtrip_switch(int on)
@@ -639,29 +644,39 @@ static void time_frame(void)
     was = is;
 }
 
+typedef struct { int down, polled; } key_state;
+
+static int pressed(int vk, key_state* k)
+{
+    DWORD pid = 0;
+    int down, press;
+    SHORT key;
+    if (!vk) return 0;
+    // The lowest bit is a press since the last look, also when the key is up again. The first one may be old.
+    key = GetAsyncKeyState(vk);
+    down = (key & 0x8000) != 0;
+    press = !k->down && (down || (key & 1)) && k->polled;
+    k->down = down;
+    k->polled = 1;
+    if (press) GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return press && pid == GetCurrentProcessId();
+}
+
 void roundtrip_frame_end(void)
 {
-    static int polled;
-    SHORT key;
-    int down;
+    static key_state on, exposure;
     if (!g_enabled) return;
     time_frame();
     if (!g_cameBack) camera_jitter(0);
     g_cameBack = 0;
     characters_frame_end();
     if (g_drain > 0) g_drain--;
-    if (!g_cfg.rt_key) return;
-    // The lowest bit is a press since the last look, also when the key is up again. The first one may be old.
-    key = GetAsyncKeyState(g_cfg.rt_key);
-    down = (key & 0x8000) != 0;
-    if (!g_keyDown && (down || (key & 1)) && polled) {
-        DWORD pid = 0;
-        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-        // The helper stays, so that on and off can be compared at once.
-        if (pid == GetCurrentProcessId()) dlaa_roundtrip_switch(!g_on);
+    // The helper stays, so that on and off can be compared at once.
+    if (pressed(g_cfg.rt_key, &on)) dlaa_roundtrip_switch(!g_on);
+    if (g_cfg.runtime && pressed(g_cfg.exposure_key, &exposure)) {
+        g_plainExposure = !g_plainExposure;
+        logf_("dlaa: exposure %g", g_plainExposure ? 1.0 : (double)g_cfg.exposure);
     }
-    g_keyDown = down;
-    polled = 1;
 }
 
 void roundtrip_resize(void)

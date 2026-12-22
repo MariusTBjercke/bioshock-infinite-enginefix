@@ -358,6 +358,7 @@ class Session {
         s.jitter[1] = in.jitter[1];
         s.mvScale[0] = in.mv_scale[0];
         s.mvScale[1] = in.mv_scale[1];
+        if (in.exposure_scale > 0.0f) s.exposureScale = in.exposure_scale;
         evaluated = sr_.Evaluate(list, {color, output, motion, depth}, s);
       } else {
         NrSettings s;
