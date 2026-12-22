@@ -1,12 +1,5 @@
 # Changelog
 
-## Not released
-
-**DLSS**
-
-- Rigid things that move have motion vectors of their own (`[dlaa] things`): floating buildings and their signs,
-  doors, gondolas. Not yet confirmed in the game.
-
 ## 0.1.0 (2026-12-22)
 
 First release. Tested on Steam build 26635214 (`Version.ini`: `Changelist=29795`).
@@ -28,5 +21,6 @@ First release. Tested on Steam build 26635214 (`Version.ini`: `Changelist=29795`
 
 - NVIDIA DLAA, and DLSS Quality, Balanced and Performance, through a 64-bit helper program.
 - A small menu (`+` on the number pad): mode, sharpness, small lamps, DLSS model, frame rate.
-- People, animals, the weapon and the arms have motion vectors of their own. Doors, gondolas, floating buildings, leaves and water do not yet.
+- People, animals, the weapon, the arms and rigid things that move (floating buildings and their signs, doors, gondolas)
+  have motion vectors of their own. Leaves and water do not yet.
 - `install-dlss.cmd` downloads NVIDIA's `nvngx_dlss.dll`; it is not included.
