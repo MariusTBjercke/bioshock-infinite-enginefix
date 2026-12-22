@@ -120,6 +120,10 @@ static int rt_panel(void)
     h = open_helper();
     if (h) CloseHandle(h);
     press(VK_NUMPAD2); frame(&s, 1, NULL);
+    press(VK_NUMPAD6); frame(&s, 1, NULL);
+    ini_text("texture_bias", text);
+    check("textures: one step softer is saved", !strcmp(text, "0.3"));
+    press(VK_NUMPAD2); frame(&s, 1, NULL);
     press(VK_NUMPAD4); frame(&s, 1, NULL);
     check("DLAA: off from the menu, and saved", log_has("roundtrip: switched off") && saved_on() == 0);
     press(VK_ADD); frame(&s, 1, NULL);
