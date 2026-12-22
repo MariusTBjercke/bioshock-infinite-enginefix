@@ -11,5 +11,9 @@ int small_scene_is_open(void);
 // The game's colour (only when "from" is given: the corner is in that texture) and depth become whole.
 // 0: nothing was written.
 int small_scene_stretch(const scene_inputs* in, ID3D11ShaderResourceView* from, UINT width, UINT height, const float* jitter);
-// The same for the light shafts, which are a quarter as large and in slot 4 when tone mapping draws.
+// Tone mapping is the last to come after everything of the game that reads the depth. What reads it later is
+// Advanced Configurator's SSGI, which knows the small rectangle and wants the depth in the corner, as the game
+// drew it. With the whole one it lights a ghost of everything, too large by full / small.
+void small_scene_depth_back(ID3D11DeviceContext* c);
+// The stretch for the light shafts, which are a quarter as large and in slot 4 when tone mapping draws.
 void small_scene_shafts(ID3D11DeviceContext* c, UINT width, UINT height, UINT full_width, UINT full_height);

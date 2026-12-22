@@ -160,8 +160,11 @@ static void before_draw(renderer* r, const char* draw)
     g_next = NULL;
     if (g_done) {            // tone mapping
         g_shafts = 0;
-        __try { small_scene_shafts(r->context, g_small[0], g_small[1], g_width, g_height); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception while stretching the light shafts"); }
+        __try {
+            small_scene_shafts(r->context, g_small[0], g_small[1], g_width, g_height);
+            small_scene_depth_back(r->context);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception at tone mapping"); }
         return;
     }
     g_done = 1;

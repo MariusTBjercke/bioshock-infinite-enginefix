@@ -20,7 +20,8 @@ static struct {
     motion_pass pass;                  // its corner, blend, depth and raster states fit here too
     ID3D11PixelShader *blend, *closest;
     ID3D11Buffer* constants;
-    target color, depth, shafts;
+    target color, depth, shafts, corner;   // corner: the depth as the game drew it
+    ID3D11Texture2D* small_depth;          // the game's depth while "corner" has to go back into it
 } g;
 
 static int make_target(target* t, UINT width, UINT height, DXGI_FORMAT format)
@@ -43,6 +44,7 @@ int small_scene_is_open(void) { return g.device != NULL; }
 void small_scene_close(void)
 {
     DROP(g.color.v); DROP(g.color.t); DROP(g.depth.v); DROP(g.depth.t); DROP(g.shafts.v); DROP(g.shafts.t);
+    DROP(g.corner.v); DROP(g.corner.t); DROP(g.small_depth);
     DROP(g.blend); DROP(g.closest); DROP(g.constants);
     motion_close(&g.pass);
     DROP(g.device);
@@ -122,6 +124,13 @@ int small_scene_stretch(const scene_inputs* in, ID3D11ShaderResourceView* from, 
     kept k;
     if (!g.device || g.device != in->device || g.width != in->width || g.height != in->height) return 0;
     begin(c, &k);
+    DROP(g.small_depth);
+    if (make_target(&g.corner, width, height, DXGI_FORMAT_R32_FLOAT)) {
+        D3D11_BOX box = { 0, 0, 0, width, height, 1 };
+        ID3D11DeviceContext_CopySubresourceRegion(c, (ID3D11Resource*)g.corner.t, 0, 0, 0, 0, (ID3D11Resource*)in->depth, 0, &box);
+        g.small_depth = in->depth;
+        ID3D11Texture2D_AddRef(g.small_depth);
+    }
     if (from) draw(c, &g.color, from, g.blend, width, height, jitter);
     draw(c, &g.depth, in->depth_view, g.closest, width, height, jitter);
     // The copies are still without the game's predicate.
@@ -130,6 +139,19 @@ int small_scene_stretch(const scene_inputs* in, ID3D11ShaderResourceView* from, 
     COPY(c, in->depth, g.depth.t);
     end(c, &k);
     return 1;
+}
+
+void small_scene_depth_back(ID3D11DeviceContext* c)
+{
+    ID3D11Predicate* predicate = NULL;
+    BOOL value;
+    if (!g.small_depth) return;
+    ID3D11DeviceContext_GetPredication(c, &predicate, &value);
+    if (predicate) ID3D11DeviceContext_SetPredication(c, NULL, FALSE);
+    ID3D11DeviceContext_CopySubresourceRegion(c, (ID3D11Resource*)g.small_depth, 0, 0, 0, 0, (ID3D11Resource*)g.corner.t, 0, NULL);
+    if (predicate) ID3D11DeviceContext_SetPredication(c, predicate, value);
+    DROP(predicate);
+    DROP(g.small_depth);
 }
 
 void small_scene_shafts(ID3D11DeviceContext* c, UINT width, UINT height, UINT full_width, UINT full_height)

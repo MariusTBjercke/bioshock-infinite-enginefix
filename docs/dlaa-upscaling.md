@@ -99,6 +99,13 @@ for that return address on the stack and then stops drawing small.
 
 Each is drawn to a texture of our own first, then copied over the game's.
 
+**And the depth has to be small again after tone mapping** (confirmed in a trace of the real game in Quality). Advanced
+Configurator's SSGI draws later, inside the anti-aliasing pass. Its constants hold both the small rectangle
+(0,0 2560x1440, which it takes from the game) and the full one, so it reads the depth in the corner. With the stretched
+depth there it saw everything 1.5 times too large and lit a faint ghost of it: two thin arcs of light in the air, the
+sides of an archway. No draw of the game reads the depth after tone mapping in any of the traces, so the corner is kept before
+the stretch and copied back at the tone mapping draw (`small_scene_depth_back`).
+
 ## 3. Choices
 
 | | (a) `ScreenPercentage` 66.67, rectangle restored at the insert point | (b) DLSS after tone mapping, instead of `0x4B6A90` | **(c) Only the renderer's view** |
@@ -122,8 +129,8 @@ and bloom or depth of field do not.
 | A pass before the insert point ignores the rectangle | low; most read it or `+0xB0` | first small step, section 5 |
 | **A frame without a DLSS result** (time limit, helper gone, unknown camera) would be a small picture in a corner | certain to happen now and then | always have a plain stretch of colour ready; it must not need the helper |
 | The insert point is missed, for example with bloom off | not known | shrink only after a frame that reached it; stop after one miss. The view is **not** written at the end of the frame, because the renderer is probably deleted by then |
-| VBAO of Advanced Configurator assumes a full-size picture: its radius is likely wrong by 1.5 | likely | compare with VBAO off |
-| SSGI, SMAA, FXAA | low | off, as for DLAA |
+| VBAO of Advanced Configurator assumes a full-size picture | no: in the trace it draws in 2560x1440 | |
+| SSGI, SMAA, FXAA | SSGI was wrong, see the end of section 2 | off is still best, as for DLAA |
 | Pixels just outside the corner are old and can be blended in at its right and bottom edge | low | look at those edges |
 | More than one view, or a view that does not start at 0,0 | not seen | refuse, as `camera.c` does now |
 

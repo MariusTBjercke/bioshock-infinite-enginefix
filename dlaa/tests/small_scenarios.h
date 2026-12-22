@@ -12,6 +12,7 @@ static struct {
     int restored;                // at the draw of the insert point the view had its whole rectangle
     int whole, broken;           // frames
     float bias_scene, bias_after;   // of the sampler that reaches the game's function
+    int depth_whole;                       // between the insert point and tone mapping
     int no_insert_point, other_function, no_depth, other_matrix;
     double off;                  // worst difference in the colour, away from the edges
 } sm;
@@ -94,6 +95,18 @@ static int depth_whole(scene* s)
     return !wrong;
 }
 
+// After tone mapping the depth has to be as the game drew it, for a mod that knows the small rectangle.
+static int depth_small_again(scene* s)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    int y, wrong = 0;
+    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)sm.read_depth, (ID3D11Resource*)rt.depth);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)sm.read_depth, 0, D3D11_MAP_READ, 0, &m))) return 0;
+    for (y = 0; y < sm.h; y++) wrong += memcmp((const char*)m.pData + y * m.RowPitch, sm.depth + (size_t)y * s->w, (size_t)sm.w * 4) != 0;
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)sm.read_depth, 0);
+    return !wrong;
+}
+
 static int color_whole(scene* s)
 {
     D3D11_MAPPED_SUBRESOURCE m;
@@ -145,6 +158,7 @@ static __declspec(noinline) void small_part(scene* s)
     rt_part(s);
     rt.view[1] = depth;
     sm.bias_after = set_texture();
+    sm.depth_whole = depth_whole(s);
     ID3D11DeviceContext_PSSetShaderResources(s->ctx, 4, 1, &sm.shafts_view);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&sm.tone + 8);
     look(s->ctx, &g_before);
@@ -164,12 +178,12 @@ static UINT small_frame(scene* s, shot* p)
     UINT hud, n;
     int good;
     cam.now = p;
-    sm.restored = 0;
+    sm.restored = sm.depth_whole = 0;
     frame(s, 1, &hud);
     n = cam_last(&cam.message);
     cam.sent = n != cam.back;
     cam.back = n;
-    good = sm.restored && view_is_whole(p) && sm.bias_after == 0.25f && color_whole(s) && depth_whole(s) && shafts_whole(s);
+    good = sm.restored && view_is_whole(p) && sm.bias_after == 0.25f && color_whole(s) && sm.depth_whole && depth_small_again(s) && shafts_whole(s);
     if (good) sm.whole++; else sm.broken++;
     return hud;
 }
@@ -258,7 +272,7 @@ static int small_plain(void)
     sm.whole = sm.broken = 0;
     n = small_run(&s, e, 40, SMALL_W, SMALL_H, hud);
     printf("        %d of 42 views small, colour wrong by at most %.5f away from the edges\n", n, sm.off);
-    check("40 frames: view restored before the draw; colour, depth and light shafts whole; HUD and context untouched", n == 42 && all_whole());
+    check("40 frames: view restored before the draw; colour, depth and light shafts whole, then the small depth back; HUD and context untouched", n == 42 && all_whole());
     check("the game's own view is untouched and there is no jitter and no helper", !has_jitter(cam.now) && !log_has("helper: started") && rt_state() == RT_IDLE);
 
     {
