@@ -1,0 +1,31 @@
+// What Direct3D 11 cannot tell later: the bytecode behind a shader object and the elements of an
+// input layout. The bytecode goes to a temporary file (Windows deletes it when the game ends),
+// so thousands of shaders cost about 40 bytes each in the 32-bit game.
+#pragma once
+#include "plugin.h"
+#include <d3d11.h>
+
+typedef struct {
+    uint64_t hash;       // FNV-1a 64 of the bytecode, the same in every session
+    LONGLONG offset;     // in the temporary file, -1 when it was not kept
+    UINT size;
+    char stage;          // 'v', 'g', 'p' or 'c'
+} shader_record;
+
+typedef struct { char name[14]; UCHAR index, slot, instanced; UINT format, offset; } layout_element;
+typedef struct {
+    int count;
+    int skinned;         // has BLENDINDICES or BLENDWEIGHT
+    layout_element e[1];
+} layout_record;
+
+void shaders_init(void);
+void shaders_add(void* object, char stage, const void* code, SIZE_T size);
+int shaders_find(void* object);                       // record number or -1
+int shaders_get(int record, shader_record* out);
+int shaders_read(int record, void* out);              // record.size bytes
+int shaders_count(void);
+
+void layouts_add(void* object, const D3D11_INPUT_ELEMENT_DESC* e, UINT n);
+int layouts_find(void* object);                       // record number or -1
+const layout_record* layouts_get(int record);         // stays valid

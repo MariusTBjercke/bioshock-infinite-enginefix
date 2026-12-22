@@ -1,9 +1,10 @@
 # DLAA / DLSS helper (experiment)
 
 The game is a 32-bit process and NVIDIA's DLSS runtime is 64-bit only. This helper runs DLSS in a
-64-bit process and shares textures and fences with the game. The game side does not exist yet.
+64-bit process and shares textures and fences with the game. The game side (`game/`) only traces one
+frame so far, see [Frame trace](#frame-trace).
 
-**Origin.** Everything here comes from the `dlss5/` folder of
+**Origin.** Everything outside `game/`, `tools/` and `tests/game_standin.c` comes from the `dlss5/` folder of
 [xob0t/dsf-enhanced](https://github.com/xob0t/dsf-enhanced) at commit `47316b2` (MIT, see
 `LICENSE.dsf-enhanced`). Changed here:
 
@@ -31,3 +32,33 @@ dlaa\build\x86\bench.exe --helper dlaa\build\x64\dsf-dlss5-helper.exe --runtime 
 
 Quality numbers: 0 Performance, 1 Balanced, 2 Quality. Equal sizes mean DLAA.
 Results: [docs/validation/dlaa-helper-2026-12-22.md](../docs/validation/dlaa-helper-2026-12-22.md).
+
+## Frame trace
+
+`bioshock_infinite_dlaa.asi` is a plugin of its own (x86), next to the engine fix. It writes down what the
+game draws in one frame, to find scene colour, depth, the matrices and the start of the HUD.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File dlaa\build-game.ps1 -Test
+```
+
+This needs no DLSS SDK. Copy `bioshock_infinite_dlaa.asi` and `.ini` from `dlaa\build\game` to the plugin
+folder while the game is closed. In the game, **Scroll Lock** writes a frame to `dlaa-trace\<time>` there
+(`[trace] key`). The log `bioshock_infinite_dlaa.log` says when it is finished, or why it was refused.
+
+| File | What |
+|---|---|
+| `summary.txt` | One line per pass (until other render targets are bound), then hints. Start here. |
+| `frame.txt` | One line per event, same `#` numbers |
+| `resources.txt`, `shaders.txt` | Textures and buffers; shaders by hash, input layouts |
+| `constants.txt` | Constant buffers as they were at the draw, with names if the shader has them |
+| `shaders\` | Bytecode and listing of every shader used in the frame |
+| `pictures\` | With `pictures=1`: large targets and depth after each pass. `python dlaa\tools\trace_pictures.py <folder>` makes PNG |
+
+`by=` marks calls that came from another module than the game, such as Advanced Configurator's own passes.
+Shader bytecode is kept in a temporary file that Windows deletes when the game ends.
+
+The test draws with Windows' software renderer. `-Hardware` uses the graphics card; never while a game
+is running, a faulty draw resets the driver for every program.
+
+How it hooks, and why that way: the comment at the top of `game/d3d_hooks.c`.

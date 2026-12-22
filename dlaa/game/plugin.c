@@ -1,0 +1,122 @@
+// BioShock Infinite DLAA experiment - an .asi plugin for BioShock Infinite: Legacy Edition (x86).
+//
+// For now it only looks: it hooks Direct3D 11 (d3d_hooks.c) and writes down one frame when a key
+// is pressed (trace.c). It never writes to game files or saves, only to its own log and to the
+// dlaa-trace folder next to it. It does nothing in another program or without Direct3D 11.
+
+#include "plugin.h"
+#include "d3d_hooks.h"
+#include "trace.h"
+#include <share.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define GAME_EXE "BioShockInfinite.exe"
+
+config g_cfg;
+char g_dir[MAX_PATH];
+
+static FILE* g_log;
+static CRITICAL_SECTION g_logLock;
+static char g_ini[MAX_PATH];
+
+void logf_(const char* fmt, ...)
+{
+    SYSTEMTIME st;
+    va_list ap;
+    if (!g_log) return;
+    GetLocalTime(&st);
+    EnterCriticalSection(&g_logLock);
+    fprintf(g_log, "%02d:%02d:%02d.%03d ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
+    fputc('\n', g_log);
+    fflush(g_log);
+    LeaveCriticalSection(&g_logLock);
+}
+
+static int ini_int(const char* sec, const char* key, int def, int low, int high)
+{
+    int v = (int)GetPrivateProfileIntA(sec, key, def, g_ini);
+    return v < low ? low : v > high ? high : v;
+}
+
+// "F1" to "F24", or a virtual key code as a number. 0 when it is neither.
+static int ini_key(const char* sec, const char* key, const char* def)
+{
+    char text[32];
+    int f, v;
+    GetPrivateProfileStringA(sec, key, def, text, sizeof text, g_ini);
+    if (text[0] == 'F' || text[0] == 'f') {
+        f = atoi(text + 1);
+        return f >= 1 && f <= 24 ? VK_F1 + f - 1 : 0;
+    }
+    v = (int)strtol(text, NULL, 0);
+    return v > 0 && v < 255 ? v : 0;
+}
+
+static int host_is_game(void)
+{
+    char exe[MAX_PATH];
+    const char* name;
+    if (!GetModuleFileNameA(NULL, exe, MAX_PATH)) return 0;
+    name = strrchr(exe, '\\');
+    return _stricmp(name ? name + 1 : exe, GAME_EXE) == 0;
+}
+
+static void open_log(void)
+{
+    char path[MAX_PATH], prev[MAX_PATH];
+    sprintf_s(path, MAX_PATH, "%s\\" FILE_STEM ".log", g_dir);
+    sprintf_s(prev, MAX_PATH, "%s\\" FILE_STEM ".prev.log", g_dir);
+    MoveFileExA(path, prev, MOVEFILE_REPLACE_EXISTING);
+    g_log = _fsopen(path, "w", _SH_DENYWR);
+}
+
+static void attach(HINSTANCE inst)
+{
+    HMODULE pinned;
+    char* slash;
+
+    InitializeCriticalSection(&g_logLock);
+    GetModuleFileNameA(inst, g_dir, MAX_PATH);
+    slash = strrchr(g_dir, '\\');
+    if (slash) *slash = 0;
+    sprintf_s(g_ini, MAX_PATH, "%s\\" FILE_STEM ".ini", g_dir);
+    if (ini_int("general", "log", 1, 0, 1)) open_log();
+    if (!ini_int("general", "enabled", 1, 0, 1)) {
+        logf_("general: enabled=0 - nothing is hooked");
+        return;
+    }
+    g_cfg.key = ini_key("trace", "key", "0x91");
+    g_cfg.frames = ini_int("trace", "frames", 1, 1, 4);
+    g_cfg.pictures = ini_int("trace", "pictures", 0, 0, 1);
+    g_cfg.picture_width = ini_int("trace", "picture_width", 1280, 64, 8192);
+    g_cfg.pictures_max = ini_int("trace", "pictures_max", 60, 0, 1000);
+    g_cfg.constants_draws = ini_int("trace", "constants_draws", 24, 0, 1000);
+    g_cfg.min_free_mb = ini_int("trace", "min_free_mb", 300, 0, 4000);
+    g_cfg.late_seconds = ini_int("hooks", "late_seconds", 20, 0, 600);
+    logf_("config: key=0x%02X frames=%d pictures=%d picture_width=%d pictures_max=%d "
+          "constants_draws=%d min_free_mb=%d late_seconds=%d", g_cfg.key, g_cfg.frames,
+          g_cfg.pictures, g_cfg.picture_width, g_cfg.pictures_max, g_cfg.constants_draws,
+          g_cfg.min_free_mb, g_cfg.late_seconds);
+
+    // The hooks stay for the life of the process, so the code must too.
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            (LPCSTR)(void*)attach, &pinned)) {
+        logf_("cannot pin the plugin (%lu) - nothing is hooked", GetLastError());
+        return;
+    }
+    d3d_hooks_install();
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
+{
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(inst);
+        if (host_is_game()) attach(inst);
+    }
+    return TRUE;
+}
