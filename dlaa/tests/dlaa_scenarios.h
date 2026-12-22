@@ -679,7 +679,7 @@ static int dlaa_bytes(void)
 // The right way, no anti-aliasing at all, parts left out, and faults: the numbers have to show them.
 enum { RIGHT, NONE, NO_MOTION, NO_JITTER, JITTER_REVERSED, JITTER_LATE, MOTION_REVERSED, JITTER_FLIPPED, WAYS,
        PRESET_L = WAYS, PRESET_M, CAMERA_ONLY, PLAIN_EXPOSURE,
-       QUALITY, STRETCHED, BALANCED, PERFORMANCE, ALL_WAYS };   // the last ones only when asked for: real 1 8 hardware, real quality hardware
+       QUALITY, STRETCHED, BALANCED, PERFORMANCE, ALL_WAYS };   // the last ones only when asked for: real 1 12 hardware (Quality), real quality hardware
 static const char* const k_ways[ALL_WAYS] = { "DLAA", "no anti-aliasing", "without motion vectors", "without jitter",
     "fault: jitter reversed", "fault: jitter of the frame before", "fault: motion reversed", "fault: jitter upside down",
     "DLAA, preset L", "DLAA, preset M", "characters with the camera's motion", "DLSS's own exposure",
@@ -809,7 +809,7 @@ static int dlaa_real(int path, int way)
         for (i = 0; i < N * 3; i++) got[i] = synthetic_tone(from_half(((const unsigned short*)((char*)m.pData + i / 3 / W * m.RowPitch))[i / 3 % W * 4 + i % 3]));
         ID3D11DeviceContext_Unmap(s.ctx, (ID3D11Resource*)rt.read, 0);
         rt_switch(2);
-        for (k = 0; is_small && k < 8; k++) { cam.now = next_shot(synthetic_eye(0)); cam.now->made = 0; frame(&s, 1, NULL); }   // until its textures are let go
+        for (k = 0; k < 8; k++) { cam.now = next_shot(synthetic_eye(0)); cam.now->made = 0; frame(&s, 1, NULL); }   // until its textures are let go
         if (path >= 5) walker_close();
         cam_close(&s);
         if (g_failed) return 0;

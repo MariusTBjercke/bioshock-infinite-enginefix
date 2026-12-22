@@ -158,6 +158,8 @@ ScreenPercentage at 100.
 after DLSS, before bloom and tone mapping (`sharpen` in `game/small_scene.hlsl`). It raises detail one and two pixels wide, in
 brightness only, and a pixel may leave the range of its neighbours by a quarter at most. Nothing gets more than a quarter
 brighter than what is around it. A first version worked on the nearest pixels only and could not be seen at 3840x2160.
+Quality with real DLSS, still test camera: detail 97% of the reference without it, 120% with 0.3, 142% with 0.6, 166% with 1;
+the error grows from 0.257 to 0.506, 0.827 and 1.194.
 
 **Quality, Balanced, Performance.** `[dlaa] mode=`, or the line "Mode" in the menu. The game draws its scene with 2/3, 0.58
 or 1/2 of the width and height in the corner of its own full-size textures, and DLSS makes the full picture of it
