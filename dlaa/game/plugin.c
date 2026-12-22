@@ -85,7 +85,7 @@ static void read_dlaa(void)
     int bypass = ini_int("roundtrip", "bypass", 1, 0, 1), copy = ini_int("dlaa", "debug_copy", 0, 0, 1), looks;
     GetPrivateProfileStringA("dlaa", "preset", "K", preset, sizeof preset, g_ini);
     g_cfg.preset = preset[0] == 'L' || preset[0] == 'l' ? 12 : preset[0] == 'M' || preset[0] == 'm' ? 13 : 11;
-    g_cfg.exposure = ini_float("dlaa", "exposure", "0.25", 10);
+    g_cfg.exposure = ini_float("dlaa", "exposure", "0.1", 10);
     if (g_cfg.exposure < 0.01f) g_cfg.exposure = 0.01f;   // less, and dark places lose their steps
     g_cfg.exposure_key = ini_key("dlaa", "exposure_key", "0x6D");
     g_cfg.show_motion = ini_int("dlaa", "debug_motion", 0, 0, 1);

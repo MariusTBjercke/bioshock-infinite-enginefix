@@ -131,7 +131,7 @@ void panel_frame(ID3D11Device* device, ID3D11DeviceContext* context, IDXGISwapCh
     text_span s = { text, sizeof text, 0 };
     roundtrip_state_now r;
     if (!roundtrip_enabled()) return;
-    if (!g_lamps) g_lamps = g_cfg.exposure == 1 ? 0.25f : g_cfg.exposure;
+    if (!g_lamps) g_lamps = g_cfg.exposure == 1 ? 0.1f : g_cfg.exposure;
     keys();
     r = roundtrip_look();
     count(&r);

@@ -94,7 +94,7 @@ static int rt_panel(void)
     frame(&s, 1, NULL);
     cam_last(&last);
     ini_text("exposure", text);
-    check("lamps: one step down is sent and saved", fabs(last.exposure_scale - 0.1) < 1e-6 && !strcmp(text, "0.1"));
+    check("lamps: one step down is sent and saved", fabs(last.exposure_scale - 0.05) < 1e-6 && !strcmp(text, "0.05"));
     press(VK_NUMPAD2); frame(&s, 1, NULL);
     press(VK_NUMPAD6); frame(&s, 1, NULL);
     ini_text("preset", model);
