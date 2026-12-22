@@ -14,7 +14,6 @@ typedef struct {
     int pictures_max;    // [trace] pictures_max
     int constants_draws; // [trace] constants_draws
     int min_free_mb;     // [trace] min_free_mb
-    int late_seconds;    // [hooks] late_seconds
 } config;
 
 extern config g_cfg;

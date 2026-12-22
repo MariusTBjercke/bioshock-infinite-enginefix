@@ -1,6 +1,6 @@
-// Finds the game's Direct3D 11 device and swap chain, whichever comes first: this plugin or they.
 #pragma once
 #include "plugin.h"
 
+// Hooks the game's renderer (d3d_hooks.c explains which functions and why). Called once, from
+// DllMain: patches memory only.
 void d3d_hooks_install(void);
-int d3d_deferred_contexts(void);   // how many the program has made so far

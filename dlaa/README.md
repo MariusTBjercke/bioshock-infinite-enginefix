@@ -58,7 +58,17 @@ folder while the game is closed. In the game, **Scroll Lock** writes a frame to 
 `by=` marks calls that came from another module than the game, such as Advanced Configurator's own passes.
 Shader bytecode is kept in a temporary file that Windows deletes when the game ends.
 
+It hooks only the function table of the game's own renderer, in the exe's data, and only in the known build
+(Steam build 26635214). Nothing in `dxgi.dll` or `d3d11.dll` is changed. During a trace the drawing context
+is hooked as well, but never while Present runs. The first version hooked Present, and Steam's overlay made
+that an endless loop at the start of the game. Why, and what is where in the exe:
+[docs/dlaa-present-device.md](../docs/dlaa-present-device.md) and the comment at the top of
+`game/d3d_hooks.c`.
+
 The test draws with Windows' software renderer. `-Hardware` uses the graphics card; never while a game
 is running, a faulty draw resets the driver for every program.
 
-How it hooks, and why that way: the comment at the top of `game/d3d_hooks.c`.
+The stand-in has the game's function table and the start of its functions at the game's own addresses, so
+the test loads the same `.asi` that is installed. Each scenario runs in a process of its own, among them
+the loop with Steam's overlay: `old` shows that a hook in the Present slot still fills the stack, `overlay`
+that the plugin now works with the same overlay.

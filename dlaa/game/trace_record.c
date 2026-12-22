@@ -189,6 +189,11 @@ void record_begin(void)
     pass_sync();
 }
 
+void record_frame_begin(void)
+{
+    pass_sync();
+}
+
 void record_frame_end(void)
 {
     pass_end(g_t.event);
@@ -707,7 +712,7 @@ void record_end(void)
         text_printf(&f, "# stage, hash, draws, skinned draws, first pass and event, variable names present, constant buffers\n");
         for (i = 0; i < g_usedCount; i++) {
             const used_shader* u = &g_used[i];
-            if (u->record < 0) text_printf(&f, "%cs ?%p made before the plugin saw the device", u->stage, u->object);
+            if (u->record < 0) text_printf(&f, "%cs ?%p not made by the game (another program's)", u->stage, u->object);
             else text_printf(&f, "%cs %016llx", u->stage, u->hash);
             text_printf(&f, " draws=%u", u->draws);
             if (u->skinned_draws) text_printf(&f, " SKINNED=%u", u->skinned_draws);

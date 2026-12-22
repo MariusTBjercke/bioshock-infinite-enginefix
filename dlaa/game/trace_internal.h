@@ -1,4 +1,4 @@
-// Shared by the trace_*.c files. Everything here belongs to the one thread that presents.
+// Shared by the trace_*.c files. Everything here belongs to the one thread that draws.
 #pragma once
 #include "plugin.h"
 #include "hook.h"
@@ -18,7 +18,8 @@ typedef struct {
     UINT event;
     char folder[MAX_PATH];
     text_file full, summary;
-    IDXGISwapChain* swap;        // compared only, no reference
+    const char* volatile interrupted;   // why the trace is given up at the next end of frame
+    void* back_buffer_object;    // compared only: a reference would make the game's resize fail
     ID3D11Device* device;
     ID3D11DeviceContext1* ctx;   // the immediate context; has1 tells if the ...1 methods exist
     int has1;
@@ -35,7 +36,7 @@ extern shadow g_shadow;
 // ---- resources (trace_resources.c) --------------------------------------
 
 typedef struct {
-    ID3D11Resource* object;      // a reference is held until the trace ends
+    ID3D11Resource* object;      // a reference is held until the trace ends (not the back buffer)
     int dimension;               // D3D11_RESOURCE_DIMENSION
     UINT format, width, height, depth, mips, samples, bind, usage, misc;
     UINT generation;             // goes up when the content changes
@@ -59,7 +60,7 @@ int target_of_dsv(ID3D11DepthStencilView* v, target* out);
 // ---- recording (trace_record.c) -----------------------------------------
 
 typedef struct {
-    int record;                  // in the shader store, -1 = made before the plugin saw it
+    int record;                  // in the shader store, -1 = not made by the game's own functions
     void* object;
     char stage;
     int has_facts;
@@ -72,6 +73,7 @@ extern int g_usedCount;
 #define MAX_USED 4096
 
 void record_begin(void);
+void record_frame_begin(void);             // the second and later frames
 void record_frame_end(void);
 void record_end(void);
 void record_draw(const char* kind, UINT elements, UINT instances, const char* args, void* from);

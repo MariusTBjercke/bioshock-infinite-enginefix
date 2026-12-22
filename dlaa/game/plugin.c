@@ -1,8 +1,9 @@
 // BioShock Infinite DLAA experiment - an .asi plugin for BioShock Infinite: Legacy Edition (x86).
 //
-// For now it only looks: it hooks Direct3D 11 (d3d_hooks.c) and writes down one frame when a key
+// For now it only looks: it hooks the game's renderer (d3d_hooks.c) and writes down one frame when a key
 // is pressed (trace.c). It never writes to game files or saves, only to its own log and to the
-// dlaa-trace folder next to it. It does nothing in another program or without Direct3D 11.
+// dlaa-trace folder next to it. It does nothing in another program, in another build of the game
+// or when the game does not use Direct3D 11.
 
 #include "plugin.h"
 #include "d3d_hooks.h"
@@ -96,11 +97,10 @@ static void attach(HINSTANCE inst)
     g_cfg.pictures_max = ini_int("trace", "pictures_max", 60, 0, 1000);
     g_cfg.constants_draws = ini_int("trace", "constants_draws", 24, 0, 1000);
     g_cfg.min_free_mb = ini_int("trace", "min_free_mb", 300, 0, 4000);
-    g_cfg.late_seconds = ini_int("hooks", "late_seconds", 20, 0, 600);
     logf_("config: key=0x%02X frames=%d pictures=%d picture_width=%d pictures_max=%d "
-          "constants_draws=%d min_free_mb=%d late_seconds=%d", g_cfg.key, g_cfg.frames,
+          "constants_draws=%d min_free_mb=%d", g_cfg.key, g_cfg.frames,
           g_cfg.pictures, g_cfg.picture_width, g_cfg.pictures_max, g_cfg.constants_draws,
-          g_cfg.min_free_mb, g_cfg.late_seconds);
+          g_cfg.min_free_mb);
 
     // The hooks stay for the life of the process, so the code must too.
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,

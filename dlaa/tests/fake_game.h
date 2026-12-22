@@ -1,0 +1,154 @@
+// The parts of the game the plugin looks at, for the stand-in: the renderer's function table and
+// the start of its functions, at the game's own addresses (RVAs) inside the stand-in's image, and
+// a file header that says it is the known build. So the plugin that is tested is the one that is
+// shipped, with all of its checks and without a switch for tests.
+#pragma once
+#include <windows.h>
+#include <d3d11_1.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define GAME_IMAGE 0x14BB000
+#define GAME_STAMP 0x6AF67D46
+#define TABLE_RVA 0xF6B7DC
+#pragma warning(disable: 4054 4055)
+
+static unsigned char g_space[GAME_IMAGE];     // makes the image large enough
+
+typedef struct { void** table; char unknown[0x44]; ID3D11Device* device; ID3D11DeviceContext* context; } game_renderer;
+typedef struct { void* owner; HWND window; UINT width, height; int fullscreen, ok; IDXGISwapChain* swap; } game_viewport;
+typedef struct { const void* data; int size, capacity; } game_bytes;
+typedef struct { D3D11_INPUT_ELEMENT_DESC element[16]; UINT count; } game_declaration;
+// Handles point 8 bytes into these two.
+typedef struct { void* table; int refs; ID3D11VertexShader* shader; void* code; int size; } game_vertex_shader;
+typedef struct { void* table; int refs; char unknown[0x2C]; ID3D11InputLayout* layout; } game_state;
+
+static game_renderer g_renderer;
+static HRESULT g_resized;
+static int g_endCalls;
+
+static unsigned char* game_at(UINT rva) { return (unsigned char*)GetModuleHandleA(NULL) + rva; }
+static void** game_slot_at(UINT offset) { return (void**)game_at(TABLE_RVA + offset); }
+
+// What the functions do in the game (docs/dlaa-present-device.md), without the rest.
+static void __fastcall game_end_frame(game_renderer* r, void* edx, game_viewport* v, int present, int vsync)
+{
+    ID3D11ShaderResourceView* none = NULL;
+    (void)edx;
+    g_endCalls++;
+    ID3D11DeviceContext_PSSetShaderResources(r->context, 0, 1, &none);
+    ID3D11DeviceContext_OMSetRenderTargets(r->context, 0, NULL, NULL);
+    ID3D11DeviceContext_PSSetShader(r->context, NULL, NULL, 0);
+    if (present) IDXGISwapChain_Present(v->swap, vsync != 0, 0);
+}
+
+static void __fastcall game_resize(game_renderer* r, void* edx, game_viewport* v, UINT w, UINT h, int fullscreen)
+{
+    (void)r; (void)edx; (void)fullscreen;
+    g_resized = IDXGISwapChain_ResizeBuffers(v->swap, 1, w, h, DXGI_FORMAT_R8G8B8A8_UNORM, 2);
+}
+
+static void** __fastcall game_make_vertex(game_renderer* r, void* edx, void** out, const game_bytes* code)
+{
+    game_vertex_shader* o = (game_vertex_shader*)calloc(1, sizeof *o);
+    (void)edx;
+    r->device->lpVtbl->CreateVertexShader(r->device, code->data, (SIZE_T)code->size, NULL, &o->shader);
+    o->code = malloc((size_t)code->size);
+    memcpy(o->code, code->data, (size_t)code->size);
+    o->size = code->size;
+    *out = (char*)o + 8;
+    return out;
+}
+
+static void** __fastcall game_make_pixel(game_renderer* r, void* edx, void** out, const game_bytes* code)
+{
+    ID3D11PixelShader* p = NULL;
+    (void)edx;
+    r->device->lpVtbl->CreatePixelShader(r->device, code->data, (SIZE_T)code->size, NULL, &p);
+    *out = p ? (char*)p + 4 : NULL;
+    return out;
+}
+
+static void** __fastcall game_make_state(game_renderer* r, void* edx, void** out, const game_declaration* d, void* strides,
+                                         void* vs, void* a, void* b, void* c, void* e)
+{
+    game_state* o = (game_state*)calloc(1, sizeof *o);
+    game_vertex_shader* v = (game_vertex_shader*)((char*)vs - 8);
+    (void)edx; (void)strides; (void)a; (void)b; (void)c; (void)e;
+    r->device->lpVtbl->CreateInputLayout(r->device, d->element, d->count, v->code, (SIZE_T)v->size, &o->layout);
+    *out = (char*)o + 8;
+    return out;
+}
+
+static void game_unused(void) { printf("  FAIL  a function was called that the stand-in does not have\n"); ExitProcess(1); }
+
+// The first bytes of the game's function, something that undoes them, and a jump to ours.
+static void game_function(UINT slot, UINT rva, const char* start, size_t length, void* does)
+{
+    unsigned char* at = game_at(rva);
+    DWORD old;
+    VirtualProtect(at, 64, PAGE_EXECUTE_READWRITE, &old);
+    memcpy(at, start, length);
+    at += length;
+    *at = 0xE9;
+    *(int*)(at + 1) = (int)((char*)does - (char*)(at + 5));
+    *game_slot_at(slot) = game_at(rva);
+}
+
+static void game_build(void)
+{
+    static const char plain[] = "\x55\x8B\xEC\x6A\xFF\x68\0\0\0\0" "\x8B\xE5\x5D";
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)game_at((UINT)((IMAGE_DOS_HEADER*)game_at(0))->e_lfanew);
+    DWORD old;
+    int i;
+    if (game_at(0x600000) < g_space || game_at(TABLE_RVA + 0x1000) > g_space + sizeof g_space) {
+        printf("  FAIL  the game's addresses are not inside the stand-in\n");
+        ExitProcess(1);
+    }
+    C_ASSERT(offsetof(game_renderer, context) == 0x4C && offsetof(game_viewport, swap) == 0x18);
+    C_ASSERT(offsetof(game_state, layout) == 0x34 && offsetof(game_declaration, count) == 0x1C0);
+    VirtualProtect(nt, sizeof *nt, PAGE_READWRITE, &old);
+    nt->FileHeader.TimeDateStamp = GAME_STAMP;
+    nt->OptionalHeader.SizeOfImage = GAME_IMAGE;
+    VirtualProtect(nt, sizeof *nt, old, &old);
+
+    for (i = 0; i < 0x340; i += 4) *game_slot_at((UINT)i) = (void*)game_unused;
+    game_function(0x0EC, 0x647DB0, "\x55\x8B\xEC\x83\xE4\xF0\x83\xEC\x48\x8B\xE5\x5D", 12, (void*)game_end_frame);
+    game_function(0x114, 0x650420, "\x8B\x4C\x24\x04\xFF\x74\x24\x10\x83\xC4\x04", 11, (void*)game_resize);
+    game_function(0x020, 0x644E00, plain, 13, (void*)game_make_pixel);
+    game_function(0x024, 0x646340, plain, 13, (void*)game_make_vertex);
+    game_function(0x030, 0x644370, plain, 13, (void*)game_make_state);
+    game_function(0x03C, 0x644A80, plain, 13, (void*)game_unused);
+    game_function(0x040, 0x644450, plain, 13, (void*)game_unused);
+    // Read-only, like the game's.
+    VirtualProtect(game_at(TABLE_RVA), 0x340, PAGE_READONLY, &old);
+    g_renderer.table = game_slot_at(0);
+}
+
+// How the game calls them: through the table.
+typedef void (__fastcall *end_frame_t)(game_renderer*, void*, game_viewport*, int, int);
+typedef void (__fastcall *resize_t)(game_renderer*, void*, game_viewport*, UINT, UINT, int);
+typedef void** (__fastcall *make_shader_t)(game_renderer*, void*, void**, const game_bytes*);
+typedef void** (__fastcall *make_state_t)(game_renderer*, void*, void**, const game_declaration*, void*, void*, void*, void*, void*, void*);
+#define GAME(type, offset) ((type)g_renderer.table[(offset) / 4])
+
+static void* make_shader(UINT offset, const void* code, SIZE_T size)
+{
+    void* out = NULL;
+    game_bytes b;
+    b.data = code; b.size = b.capacity = (int)size;
+    GAME(make_shader_t, offset)(&g_renderer, NULL, &out, &b);
+    return out;
+}
+
+static ID3D11InputLayout* make_layout(const D3D11_INPUT_ELEMENT_DESC* e, UINT n, void* vs)
+{
+    game_declaration d = { 0 };
+    void* out = NULL;
+    memcpy(d.element, e, n * sizeof *e);
+    d.count = n;
+    GAME(make_state_t, 0x30)(&g_renderer, NULL, &out, &d, NULL, vs, NULL, NULL, NULL, NULL);
+    return ((game_state*)((char*)out - 8))->layout;
+}

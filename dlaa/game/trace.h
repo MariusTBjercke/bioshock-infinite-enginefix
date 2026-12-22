@@ -1,11 +1,12 @@
-// Writes down what the game draws in one frame. Driven by the present hook.
+// Writes down what the game draws in one frame. Driven by the hook on the end of a frame.
 #pragma once
 #include "plugin.h"
-#include <dxgi.h>
+#include <d3d11.h>
 
-void trace_before_present(IDXGISwapChain* swap, UINT flags);
-void trace_after_present(IDXGISwapChain* swap, UINT flags);
-void trace_abort(const char* why);
+void trace_frame_end(void);     // before the game's end-of-frame function: takes our hooks away
+void trace_frame_begin(ID3D11Device* device, ID3D11DeviceContext* ctx, IDXGISwapChain* swap);   // after it
+void trace_interrupt(const char* why);   // any thread: nothing more is recorded
+void trace_off(const char* where);       // any thread: a circle of hooks; no trace until the next start
 
 // For tests: the same as pressing the key, and 0 idle, 1 asked for, 2 tracing, 3 writing files.
 __declspec(dllexport) void __cdecl dlaa_trace_request(void);

@@ -2,7 +2,6 @@
 // (written by a thread of our own after the frame).
 #include "trace.h"
 #include "trace_internal.h"
-#include "d3d_hooks.h"
 #include "formats.h"
 #include "shader_store.h"
 #include <stdio.h>
@@ -11,7 +10,7 @@
 
 trace_info g_t;
 
-static volatile LONG g_requested, g_writing;
+static volatile LONG g_requested, g_writing, g_off;
 static int g_keyDown;
 
 typedef struct {
@@ -153,19 +152,19 @@ static void header(UINT free_mb, UINT largest_mb)
         }
         IDXGIDevice_Release(dxgi);
     }
-    text_printf(t, "Back buffer %ux%u, %ls, feature level %X, device flags %X, deferred contexts made so far: %d\n"
+    text_printf(t, "Back buffer %ux%u, %ls, feature level %X, device flags %X\n"
                    "Free address space %u MB, largest block %u MB. %d shaders known.\n"
                    "One line per pass; details in frame.txt (same # numbers), resources.txt, shaders.txt, constants.txt.\n\n",
                 g_t.width, g_t.height, ad.Description, ID3D11Device_GetFeatureLevel(g_t.device),
-                ID3D11Device_GetCreationFlags(g_t.device), d3d_deferred_contexts(), free_mb, largest_mb, shaders_count());
+                ID3D11Device_GetCreationFlags(g_t.device), free_mb, largest_mb, shaders_count());
 }
 
-static void begin(IDXGISwapChain* swap)
+static void begin(ID3D11Device* device, ID3D11DeviceContext* ctx, IDXGISwapChain* swap)
 {
     UINT free_mb, largest_mb;
     char path[MAX_PATH];
-    ID3D11DeviceContext* ctx = NULL;
     ID3D11DeviceContext1* ctx1 = NULL;
+    ID3D11Device* owner = NULL;
     ID3D11Texture2D* bb = NULL;
     resource* r;
 
@@ -176,17 +175,18 @@ static void begin(IDXGISwapChain* swap)
         return;
     }
     memset(&g_t, 0, sizeof g_t);
-    if (FAILED(IDXGISwapChain_GetDevice(swap, &IID_ID3D11Device, (void**)&g_t.device))) {
-        logf_("trace: this swap chain is not Direct3D 11");
-        return;
-    }
-    ID3D11Device_GetImmediateContext(g_t.device, &ctx);
+    if (!device || !ctx || !swap) { logf_("trace: the game has no Direct3D 11 device"); return; }
+    ID3D11DeviceContext_GetDevice(ctx, &owner);
+    if (owner) ID3D11Device_Release(owner);
+    if (owner != device) { logf_("trace: device and context do not belong together"); return; }
+    ID3D11Device_AddRef(device);
+    g_t.device = device;
+    ID3D11DeviceContext_AddRef(ctx);
     g_t.ctx = (ID3D11DeviceContext1*)ctx;
     if (SUCCEEDED(ID3D11DeviceContext_QueryInterface(ctx, &IID_ID3D11DeviceContext1, (void**)&ctx1))) {
         g_t.has1 = (void*)ctx1 == (void*)ctx;
         ID3D11DeviceContext1_Release(ctx1);
     }
-    g_t.swap = swap;
     g_t.thread = GetCurrentThreadId();
     g_t.frames = g_cfg.frames;
     if (!make_folder()) {
@@ -207,9 +207,10 @@ static void begin(IDXGISwapChain* swap)
         return;
     }
     IDXGISwapChain_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void**)&bb);
+    g_t.back_buffer_object = bb;
     g_t.back_buffer = resource_of(bb);
     r = resource_get(g_t.back_buffer);
-    if (r) { r->back_buffer = 1; g_t.width = r->width; g_t.height = r->height; }
+    if (r) { g_t.width = r->width; g_t.height = r->height; }
     if (bb) ID3D11Texture2D_Release(bb);
     header(free_mb, largest_mb);
     constants_begin();
@@ -250,16 +251,29 @@ static void guarded_end(const char* aborted)
     }
 }
 
-void trace_abort(const char* why)
+void trace_interrupt(const char* why)
 {
-    if (g_t.ctx) guarded_end(why);
+    if (!g_t.ctx) return;
+    g_t.interrupted = why;
+    g_t.active = 0;
+    if (GetCurrentThreadId() == g_t.thread) guarded_end(why);
+    // From another thread: our hooks pass calls on until the next end of a frame.
 }
 
-void trace_before_present(IDXGISwapChain* swap, UINT flags)
+void trace_off(const char* where)
 {
-    if (!g_t.ctx || (flags & DXGI_PRESENT_TEST)) return;
+    if (!InterlockedExchange(&g_off, 1))
+        logf_("hook: %s calls itself in a circle, made by another program's hooks - broken off, no more traces", where);
+    g_t.interrupted = "a circle of hooks";
+    g_t.active = 0;
+}
+
+void trace_frame_end(void)
+{
+    if (!g_t.ctx) return;
     if (g_t.faulted) { guarded_end("an exception"); return; }
-    if (swap != g_t.swap || GetCurrentThreadId() != g_t.thread) return;
+    if (g_t.interrupted) { guarded_end(g_t.interrupted); return; }
+    if (GetCurrentThreadId() != g_t.thread) { guarded_end("the game draws on another thread now"); return; }
     g_t.busy = 1;
     __try {
         record_frame_end();
@@ -269,6 +283,22 @@ void trace_before_present(IDXGISwapChain* swap, UINT flags)
     g_t.busy = 0;
     if (g_t.faulted) guarded_end("an exception");
     else if (g_t.frame >= g_t.frames) guarded_end(NULL);
+    else {
+        // Present comes next. Other programs draw in there and must not meet our table.
+        g_t.active = 0;
+        context_unhook();
+    }
+}
+
+static void next_frame(void)
+{
+    if (g_t.interrupted || g_t.faulted) return;
+    if (!context_hook()) { g_t.interrupted = "cannot hook the context again"; return; }
+    g_t.busy = 1;
+    __try { record_frame_begin(); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { g_t.faulted = 1; }
+    g_t.busy = 0;
+    if (!g_t.faulted) g_t.active = 1;
 }
 
 static void poll_key(void)
@@ -282,13 +312,15 @@ static void poll_key(void)
     g_keyDown = down;
 }
 
-void trace_after_present(IDXGISwapChain* swap, UINT flags)
+void trace_frame_begin(ID3D11Device* device, ID3D11DeviceContext* ctx, IDXGISwapChain* swap)
 {
+    if (g_t.ctx) { next_frame(); return; }
     poll_key();
-    if (!g_requested || g_t.ctx || g_writing || (flags & DXGI_PRESENT_TEST)) return;
+    if (!g_requested || g_writing) return;
     g_requested = 0;
+    if (g_off) return;
     logf_("trace: asked for");
-    __try { begin(swap); }
+    __try { begin(device, ctx, swap); }
     __except (EXCEPTION_EXECUTE_HANDLER) {
         logf_("trace: exception 0x%08lX at the start", GetExceptionCode());
         g_t.active = 0;

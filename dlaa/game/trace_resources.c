@@ -69,7 +69,8 @@ int resource_of(void* object)
     memset(r, 0, sizeof *r);
     r->object = (ID3D11Resource*)object;
     r->cap_pass = ~0u;
-    ID3D11Resource_AddRef(r->object);   // so the address means the same thing to the end
+    r->back_buffer = object == g_t.back_buffer_object;
+    if (!r->back_buffer) ID3D11Resource_AddRef(r->object);   // so the address means the same thing to the end
     describe(r);
     for (i = place(object); g_hash[i]; i = (i + 1) & (HASH - 1)) { }
     g_hash[i] = ++g_count;
@@ -141,7 +142,7 @@ void resources_write(void)
 void resources_release(void)
 {
     int i;
-    for (i = 0; i < g_count; i++) ID3D11Resource_Release(g_list[i].object);
+    for (i = 0; i < g_count; i++) if (!g_list[i].back_buffer) ID3D11Resource_Release(g_list[i].object);
     free(g_list);
     g_list = NULL;
     g_count = g_cap = 0;

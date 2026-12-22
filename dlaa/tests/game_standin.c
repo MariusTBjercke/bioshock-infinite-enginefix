@@ -2,8 +2,8 @@
 // colour, skinned draws, a weapon with its own viewport, tone mapping, HUD) with the plugin
 // loaded, asks it for a trace and checks what it wrote.
 //
-//   BioShockInfinite.exe [hardware]          every scenario, each in a process of its own
-//   BioShockInfinite.exe <name> [hardware]   one: normal, late, refuse, large, other
+//   BioShockInfinite.exe [hardware]          every scenario, each in a process and folder of its own
+//   BioShockInfinite.exe <name> [hardware]   one of them, see k_scenarios
 //
 // It draws with Windows' software renderer (WARP). "hardware" uses the graphics card: only do that
 // when no game is running, a mistake here can reset the driver for every program.
@@ -15,9 +15,10 @@
 #include <stdlib.h>
 #include <share.h>
 #include <string.h>
+#include "fake_game.h"
+#include "overlay.h"
 
 #define STATIC_DRAWS 40
-#define TESTING_PRESENT DXGI_PRESENT_TEST
 
 static int g_failed, g_hardware;
 static UINT g_corner;               // last top left pixel read back
@@ -64,14 +65,14 @@ static int count_of(const char* text, const char* what)
     return n;
 }
 
-static void write_ini(int frames, int pictures, int min_free, int late)
+static void write_ini(int frames, int pictures, int min_free)
 {
     char path[MAX_PATH];
     FILE* f;
     sprintf_s(path, MAX_PATH, "%s\\bioshock_infinite_dlaa.ini", g_folder);
     if (fopen_s(&f, path, "w")) return;
-    fprintf(f, "[trace]\nkey=0\nframes=%d\npictures=%d\nmin_free_mb=%d\npicture_width=1280\n[hooks]\nlate_seconds=%d\n",
-            frames, pictures, min_free, late);
+    fprintf(f, "[trace]\nkey=0\nframes=%d\npictures=%d\nmin_free_mb=%d\npicture_width=1280\n",
+            frames, pictures, min_free);
     fclose(f);
 }
 
@@ -142,52 +143,26 @@ static int state(void) { return ((int (__cdecl*)(void))(void*)GetProcAddress(g_p
 
 typedef HRESULT (STDMETHODCALLTYPE *present_t)(IDXGISwapChain*, UINT, UINT);
 typedef void (STDMETHODCALLTYPE *draw_t)(ID3D11DeviceContext*, UINT, UINT);
-static present_t g_beforeNext, g_afterNext;
+static present_t g_overlayNext;
 static draw_t g_drawBeforeNext, g_drawAfterNext;
 static void* g_drawInUse;            // what Draw's slot held in the middle of the scene pass
-static int g_before, g_after, g_drawBefore, g_drawAfter, g_createSeen;
-#pragma warning(disable: 4054 4055)
+static int g_overlay, g_overlayFoundOurs, g_drawBefore, g_drawAfter;
 
-static HRESULT STDMETHODCALLTYPE present_before(IDXGISwapChain* s, UINT a, UINT b) { g_before++; return g_beforeNext(s, a, b); }
-static HRESULT STDMETHODCALLTYPE present_after(IDXGISwapChain* s, UINT a, UINT b) { g_after++; return g_afterNext(s, a, b); }
+// An overlay: draws within Present, on the game's context. It must find Direct3D's own table.
+static ID3D11DeviceContext* g_overlayContext;
+static void** g_overlayTable;
+static ID3D11Resource *g_overlayTo, *g_overlayFrom;
+static HRESULT STDMETHODCALLTYPE overlay_present(IDXGISwapChain* s, UINT a, UINT b)
+{
+    g_overlay++;
+    if (g_overlayContext) {
+        if (*(void***)g_overlayContext != g_overlayTable) g_overlayFoundOurs++;
+        ID3D11DeviceContext_CopyResource(g_overlayContext, g_overlayTo, g_overlayFrom);
+    }
+    return g_overlayNext(s, a, b);
+}
 static void STDMETHODCALLTYPE draw_before(ID3D11DeviceContext* c, UINT a, UINT b) { g_drawBefore++; g_drawBeforeNext(c, a, b); }
 static void STDMETHODCALLTYPE draw_after(ID3D11DeviceContext* c, UINT a, UINT b) { g_drawAfter++; g_drawAfterNext(c, a, b); }
-
-static void* swap_slot(void* object, int index, void* hook)
-{
-    void** slot = *(void***)object + index;
-    void* was = *slot;
-    DWORD old;
-    VirtualProtect(slot, sizeof *slot, PAGE_EXECUTE_READWRITE, &old);
-    *slot = hook;
-    VirtualProtect(slot, sizeof *slot, old, &old);
-    return was;
-}
-
-// A jump at the start of a function, the way overlays and Advanced Configurator do it.
-static PFN_D3D11_CREATE_DEVICE g_createNext;
-static HRESULT WINAPI create_before(IDXGIAdapter* a, D3D_DRIVER_TYPE t, HMODULE m, UINT f, const D3D_FEATURE_LEVEL* l, UINT n,
-                                    UINT v, ID3D11Device** d, D3D_FEATURE_LEVEL* g, ID3D11DeviceContext** c)
-{
-    g_createSeen++;
-    return g_createNext(a, t, m, f, l, n, v, d, g, c);
-}
-static void* jump_hook(void* function, void* hook)
-{
-    static const unsigned char prologue[5] = { 0x8B, 0xFF, 0x55, 0x8B, 0xEC };
-    unsigned char* at = (unsigned char*)function;
-    unsigned char* tramp = (unsigned char*)VirtualAlloc(NULL, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    DWORD old;
-    if (memcmp(at, prologue, 5)) return NULL;
-    memcpy(tramp, at, 5);
-    tramp[5] = 0xE9;
-    *(int*)(tramp + 6) = (int)(at + 5 - (tramp + 10));
-    VirtualProtect(at, 8, PAGE_EXECUTE_READWRITE, &old);
-    at[0] = 0xE9;
-    *(int*)(at + 1) = (int)((unsigned char*)hook - (at + 5));
-    VirtualProtect(at, 8, old, &old);
-    return tramp;
-}
 
 // ---- the scene ----------------------------------------------------------
 
@@ -198,6 +173,7 @@ typedef struct {
     ID3D11DeviceContext* ctx;
     ID3D11DeviceContext* deferred;
     IDXGISwapChain* swap;
+    game_viewport view;
     ID3D11RenderTargetView *bb, *hdr;
     ID3D11Texture2D *hdrTex, *hdrCopy, *depthTex, *readback;
     ID3D11ShaderResourceView *hdrSrv, *depthSrv;
@@ -265,7 +241,13 @@ static void create_device(scene* s, UINT w, UINT h)
     d.OutputWindow = s->wnd; d.Windowed = TRUE;
     if (FAILED(IDXGIFactory1_CreateSwapChain(factory, (IUnknown*)s->dev, &d, &s->swap))) { printf("no swap chain\n"); exit(1); }
     IDXGIFactory1_Release(factory);
+    g_renderer.device = s->dev;
+    g_renderer.context = s->ctx;
+    s->view.width = w; s->view.height = h; s->view.window = s->wnd; s->view.swap = s->swap;
 }
+
+// The end of a frame, as the game does it.
+static void end_frame(scene* s, int present) { GAME(end_frame_t, 0xEC)(&g_renderer, NULL, &s->view, present, 0); }
 
 static void back_buffer(scene* s)
 {
@@ -291,16 +273,20 @@ static void create_scene(scene* s)
     D3D11_DEPTH_STENCIL_DESC z = { 0 };
     D3D11_BLEND_DESC bl = { 0 };
     float bones[48] = { 0 };
+    void *vsStatic, *vsSkin, *vsQuad;
 
-    s->dev->lpVtbl->CreateVertexShader(s->dev, CODE(a), NULL, &s->vsStatic);
-    s->dev->lpVtbl->CreateVertexShader(s->dev, CODE(b), NULL, &s->vsSkin);
-    s->dev->lpVtbl->CreateVertexShader(s->dev, CODE(q), NULL, &s->vsQuad);
-    s->dev->lpVtbl->CreatePixelShader(s->dev, CODE(p), NULL, &s->psScene);
-    s->dev->lpVtbl->CreatePixelShader(s->dev, CODE(t), NULL, &s->psTone);
+    vsStatic = make_shader(0x24, CODE(a));
+    vsSkin = make_shader(0x24, CODE(b));
+    vsQuad = make_shader(0x24, CODE(q));
+    s->vsStatic = *(ID3D11VertexShader**)vsStatic;
+    s->vsSkin = *(ID3D11VertexShader**)vsSkin;
+    s->vsQuad = *(ID3D11VertexShader**)vsQuad;
+    s->psScene = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(p)) - 4);
+    s->psTone = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(t)) - 4);
     D3DStripShader(CODE(h), D3DCOMPILER_STRIP_REFLECTION_DATA, &stripped);
-    s->dev->lpVtbl->CreatePixelShader(s->dev, CODE(stripped), NULL, &s->psHud);
-    s->dev->lpVtbl->CreateInputLayout(s->dev, k_static, 1, CODE(a), &s->ilStatic);
-    s->dev->lpVtbl->CreateInputLayout(s->dev, k_skin, 3, CODE(b), &s->ilSkin);
+    s->psHud = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(stripped)) - 4);
+    s->ilStatic = make_layout(k_static, 1, vsStatic);
+    s->ilSkin = make_layout(k_skin, 3, vsSkin);
     ID3D10Blob_Release(a); ID3D10Blob_Release(b); ID3D10Blob_Release(q); ID3D10Blob_Release(p);
     ID3D10Blob_Release(t); ID3D10Blob_Release(h); ID3D10Blob_Release(stripped);
 
@@ -459,7 +445,7 @@ static void frame(scene* s, int draws, UINT* pixel)
             ID3D11DeviceContext_Unmap(c, (ID3D11Resource*)s->readback, 0);
         }
     }
-    IDXGISwapChain_Present(s->swap, 0, 0);
+    end_frame(s, 1);
     s->frame++;
 }
 
@@ -493,24 +479,29 @@ static void run_trace(scene* s, int draws)
 
 // ---- scenarios ----------------------------------------------------------
 
-static double time_present(IDXGISwapChain* swap)
+// The end-of-frame function without a Present, which would hide the cost of the hook.
+static double time_end(scene* s)
 {
     double best = 1e9;
     int k, i;
     for (k = 0; k < 5; k++) {
         double t = now();
-        for (i = 0; i < 4000; i++) IDXGISwapChain_Present(swap, 0, TESTING_PRESENT);
-        t = (now() - t) / 4000 * 1e6;
+        for (i = 0; i < 20000; i++) end_frame(s, 0);
+        t = (now() - t) / 20000 * 1e9;
         if (t < best) best = t;
     }
     return best;
 }
 
-// Draws nothing, with the shaders of the last frame still bound.
-static double time_draw(ID3D11DeviceContext* c)
+// Draws nothing, with shaders bound.
+static double time_draw(scene* s)
 {
+    ID3D11DeviceContext* c = s->ctx;
     double best = 1e9;
     int k, i;
+    ID3D11DeviceContext_IASetInputLayout(c, NULL);
+    ID3D11DeviceContext_VSSetShader(c, s->vsQuad, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(c, s->psHud, NULL, 0);
     for (k = 0; k < 5; k++) {
         double t = now();
         for (i = 0; i < 20000; i++) ID3D11DeviceContext_Draw(c, 0, 0);
@@ -521,47 +512,80 @@ static double time_draw(ID3D11DeviceContext* c)
     return best;
 }
 
+// Tables and first bytes of everything in dxgi.dll and d3d11.dll that the plugin could have changed.
+typedef struct { void* slot[2][44]; unsigned char start[2][44][8]; } untouched;
+static void remember(scene* s, untouched* u)
+{
+    void** table[2];
+    int i, k;
+    memset(u, 0, sizeof *u);
+    table[0] = *(void***)s->swap;
+    table[1] = *(void***)s->dev;
+    for (k = 0; k < 2; k++)
+        for (i = 0; i < (k ? 43 : 18); i++) { u->slot[k][i] = table[k][i]; memcpy(u->start[k][i], table[k][i], 8); }
+}
+
+static DWORD WINAPI resize_thread(LPVOID p)
+{
+    scene* s = (scene*)p;
+    GAME(resize_t, 0x114)(&g_renderer, NULL, &s->view, 640, 360, 0);
+    return 0;
+}
+
+static void drop_back_buffer(scene* s)
+{
+    ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 0, NULL, NULL);
+    DROP(s->bb);
+    ID3D11DeviceContext_ClearState(s->ctx);
+    ID3D11DeviceContext_Flush(s->ctx);
+}
+
 static int normal(void)
 {
-    scene early, s;
+    static untouched before, after;
+    scene s;
     ULONG a, b, dev_refs, ctx_refs, left;
     int untraced;
     UINT plain, traced;
     void** table;
-    double present_without, present_with, ns_idle, ns_after, t;
+    double end_without, end_with, ns_idle, ns_after, t;
     char *summary, *full, *constants, *shaders, *resources, *p, mark[32];
+    unsigned char *create;
     int i, once = 0;
+    HANDLE h;
     HRESULT hr;
 
-    // Somebody was here first: a slot in the swap chain table and a jump in D3D11CreateDevice.
-    write_ini(2, 1, 300, 0);
-    create_device(&early, 64, 64);
-    present_without = time_present(early.swap);
-    g_beforeNext = (present_t)swap_slot(early.swap, 8, (void*)present_before);
-    g_createNext = (PFN_D3D11_CREATE_DEVICE)jump_hook((void*)GetProcAddress(GetModuleHandleA("d3d11.dll"), "D3D11CreateDevice"),
-                                                      (void*)create_before);
-
-    load_plugin();
+    write_ini(2, 1, 300);
+    game_build();
     create_device(&s, 640, 360);
-    check("a jump hook placed before ours is still called", g_createSeen > 0);
+    end_without = time_end(&s);
+    remember(&s, &before);
+    load_plugin();
+    check("the release plugin accepts the build and hooks all slots", log_has("Steam build 26635214") &&
+          log_has("hook: end of frame") && log_has("hook: make compute shader"));
     create_scene(&s);
     frame(&s, STATIC_DRAWS, &plain);
-    ns_idle = time_draw(s.ctx);
-    // And somebody after us.
-    g_before = 0;
-    g_afterNext = (present_t)swap_slot(s.swap, 8, (void*)present_after);
+    ns_idle = time_draw(&s);
+    remember(&s, &after);
+    create = (unsigned char*)(void*)GetProcAddress(GetModuleHandleA("d3d11.dll"), "D3D11CreateDevice");
+    check("dxgi.dll and the device are untouched", !memcmp(&before, &after, sizeof before) && create[0] != 0xE9);
+    // An overlay that draws within Present.
+    g_overlayNext = (present_t)swap_slot(s.swap, 8, (void*)overlay_present);
     // A jump in the draw function itself. (A slot in the context's own table would not do: Windows
     // changes Draw's slot several times per frame, and a hook there is gone after the first.)
     g_drawBeforeNext = (draw_t)jump_hook(g_drawInUse, (void*)draw_before);
 
     table = *(void***)s.ctx;
+    g_overlayTo = (ID3D11Resource*)s.hdrCopy; g_overlayFrom = (ID3D11Resource*)s.hdrTex;
+    g_overlayTable = table;
+    g_overlayContext = s.ctx;
     dev_refs = refs(s.dev);
     ctx_refs = refs(s.ctx);
     frame(&s, STATIC_DRAWS, &plain);
     g_drawBefore = 0;
     frame(&s, STATIC_DRAWS, &plain);
     untraced = g_drawBefore;
-    check("present hooks before and after ours both run, once per frame", g_before == 2 && g_after == 2);
+    check("the overlay's Present runs once per frame", g_overlay == 2);
     check("idle: the context has its own function table", *(void***)s.ctx == table);
 
     // The traced frame, with its picture.
@@ -578,6 +602,7 @@ static int normal(void)
     check("and it is the right one", (g_corner & 0xFF) == 153 && (g_corner >> 8 & 0xFF) / 2 == 21 && (g_corner >> 16 & 0xFF) == 102);
     for (i = 0; i < 200 && state(); i++) Sleep(20);
     check("the trace finished", !state());
+    check("the overlay never met our table, also between the two frames", g_overlay == 5 && !g_overlayFoundOurs);
     check("afterwards the context has its own function table again", *(void***)s.ctx == table);
     ID3D11DeviceContext_Flush(s.ctx);
     check("no references left on device and context", refs(s.dev) == dev_refs && refs(s.ctx) == ctx_refs);
@@ -598,8 +623,9 @@ static int normal(void)
     check("tone mapping: the hint names the pass and it reads the float target", strstr(summary, "float to display format") != NULL);
     check("HUD: blended draw to the back buffer", count_of(summary, "blend off (1); srcA,1-srcA,+ a:1,0,+ (1)") == 2 &&
           strstr(summary, "BACKBUFFER | draws=2"));
-    check("the copy is listed", count_of(full, "CopyResource") >= 2);
-    check("the deferred context is reported", strstr(summary, "deferred contexts made so far: 1") && strstr(full, "ExecuteCommandList") &&
+    // One of the frame and one for reading the picture back.
+    check("the copies are listed, the overlay's are not", count_of(full, "CopyResource") == 4);
+    check("the deferred context is reported", strstr(full, "ExecuteCommandList") &&
           strstr(summary, "2 command lists"));
     check("full log: one line per draw", count_of(full, " Draw n=") == 2 * (STATIC_DRAWS + 7));
     check("input layouts", strstr(shaders, "BLENDINDICES0 R8G8B8A8_UINT slot0+12") && strstr(shaders, "(bones)"));
@@ -620,16 +646,36 @@ static int normal(void)
           files_in("pictures\\*depth.raw") == 2 && files_in("pictures\\*R8G8B8A8_UNORM.raw") == 2);
     free(summary); free(full); free(constants); free(shaders); free(resources);
 
-    // Resizing in the middle of a trace.
+    // Resizing in the middle of a trace: by the game on the drawing thread and on another one,
+    // and past our hook. The last only works when the trace holds no reference on the back buffer.
     request();
     frame(&s, STATIC_DRAWS, NULL);
-    ID3D11DeviceContext_OMSetRenderTargets(s.ctx, 0, NULL, NULL);
-    DROP(s.bb);
-    ID3D11DeviceContext_ClearState(s.ctx);
-    ID3D11DeviceContext_Flush(s.ctx);
-    hr = IDXGISwapChain_ResizeBuffers(s.swap, 1, 640, 360, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
-    check("resizing during a trace works and ends it", SUCCEEDED(hr) && state() != 2 && log_has("the swap chain is resized"));
+    drop_back_buffer(&s);
+    resize_thread(&s);
+    check("resizing during a trace works and ends it", SUCCEEDED(g_resized) && state() != 2 && *(void***)s.ctx == table &&
+          log_has("given up, the swap chain is resized"));
     back_buffer(&s);
+    while (state()) Sleep(20);
+    request();
+    frame(&s, STATIC_DRAWS, NULL);
+    drop_back_buffer(&s);
+    g_resized = E_FAIL;
+    h = CreateThread(NULL, 0, resize_thread, &s, 0, NULL);
+    WaitForSingleObject(h, INFINITE);
+    CloseHandle(h);
+    check("also from another thread", SUCCEEDED(g_resized) && *(void***)s.ctx != table);
+    back_buffer(&s);
+    frame(&s, STATIC_DRAWS, NULL);
+    check("and then the trace ends with the frame", state() != 2 && *(void***)s.ctx == table);
+    while (state()) Sleep(20);
+    request();
+    frame(&s, STATIC_DRAWS, NULL);
+    frame(&s, STATIC_DRAWS, NULL);
+    drop_back_buffer(&s);
+    hr = IDXGISwapChain_ResizeBuffers(s.swap, 1, 640, 360, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+    check("a trace holds no reference on the back buffer", SUCCEEDED(hr) && state() == 2);
+    back_buffer(&s);
+    frame(&s, STATIC_DRAWS, NULL);
     while (state()) Sleep(20);
 
     // Cost. A large frame first.
@@ -643,11 +689,11 @@ static int normal(void)
     printf(" while traced with pictures: %.1f ms\n", (now() - t) * 1000);
     frame(&s, 1, NULL);
     while (state()) Sleep(20);
-    ns_after = time_draw(s.ctx);
-    present_with = time_present(early.swap);
-    printf("        Present (test only): %.2f us without any hook, %.2f us with ours and two others\n", present_without, present_with);
+    ns_after = time_draw(&s);
+    end_with = time_end(&s);
+    printf("        end of a frame, without its Present: %.0f ns without the plugin, %.0f ns with it\n", end_without, end_with);
     printf("        Draw: %.0f ns before the first trace, %.0f ns after one (and with the hook of the test)\n", ns_idle, ns_after);
-    check("idle cost of a present below 20 us", present_with - present_without < 20);
+    check("idle cost per frame below 5 us", end_with - end_without < 5000);
 
     // Somebody hooks the context while ours are in place: they must keep getting their calls.
     request();
@@ -664,10 +710,10 @@ static int normal(void)
     check("and the next trace still works", p && count_of(p, "draws=5 SKINNED=4") == 2);
     free(p);
 
+    g_overlayContext = NULL;
     left = destroy(&s, &a, &b);
     printf("        references at the end: device %lu, context %lu, swap chain %lu\n", left, a, b);
     check("everything is released", !left && !a && !b);
-    destroy(&early, &a, &b);
     return g_failed;
 }
 
@@ -677,17 +723,17 @@ static int late(void)
     scene s;
     ULONG a, b;
     char *p, *q;
-    write_ini(1, 0, 300, 1);
+    write_ini(1, 0, 300);
+    game_build();
     create_device(&s, 320, 180);
     create_scene(&s);
     frame(&s, 2, NULL);
     load_plugin();
-    Sleep(2500);
     run_trace(&s, 2);
     p = trace_file("summary.txt");
     q = trace_file("shaders.txt");
     check("a device made before the plugin is found", p && strstr(p, "draws=6"));
-    check("its shaders are marked as unknown", q && strstr(q, "made before the plugin"));
+    check("its shaders are marked as unknown", q && strstr(q, "not made by the game"));
     check("no pictures when they are off", !files_in("pictures"));
     free(p); free(q);
     check("everything is released", !destroy(&s, &a, &b));
@@ -699,7 +745,8 @@ static int refuse(void)
     scene s;
     char before[MAX_PATH] = "", after[MAX_PATH] = "";
     ULONG a, b;
-    write_ini(1, 1, 4000, 0);
+    write_ini(1, 1, 4000);
+    game_build();
     last_trace(before);
     load_plugin();
     create_device(&s, 320, 180);
@@ -737,7 +784,8 @@ static int large(void)
     ULONG a, b;
     UINT used;
     double t;
-    write_ini(1, 1, 300, 0);
+    write_ini(1, 1, 300);
+    game_build();
     load_plugin();
     create_device(&s, 3840, 2160);
     create_scene(&s);
@@ -766,70 +814,272 @@ static int large(void)
     return g_failed;
 }
 
+static int table_is_the_games(void)
+{
+    return *game_slot_at(0xEC) == game_at(0x647DB0) && *game_slot_at(0x114) == game_at(0x650420) &&
+           *game_slot_at(0x24) == game_at(0x646340) && *game_slot_at(0x30) == game_at(0x644370);
+}
+
 // The plugin must do nothing in a program with another name.
 static int other_name(void)
 {
     char log[MAX_PATH];
-    scene s;
-    void* slot;
-    ULONG a, b;
     sprintf_s(log, MAX_PATH, "%s\\bioshock_infinite_dlaa.log", g_folder);
-    DeleteFileA(log);
-    create_device(&s, 64, 64);
-    slot = (*(void***)s.swap)[8];
+    game_build();
     load_plugin();
-    ID3D11Device_AddRef(s.dev);
-    ID3D11Device_Release(s.dev);
-    check("nothing is hooked or written in another program", slot == (*(void***)s.swap)[8] &&
-          GetFileAttributesA(log) == INVALID_FILE_ATTRIBUTES && *(unsigned char*)(void*)GetProcAddress(GetModuleHandleA("d3d11.dll"), "D3D11CreateDevice") != 0xE9);
+    check("nothing is hooked or written in another program", table_is_the_games() && GetFileAttributesA(log) == INVALID_FILE_ATTRIBUTES);
+    return g_failed;
+}
+
+// ... nor in another build of the game,
+static int other_build(void)
+{
+    scene s;
+    ULONG a, b;
+    IMAGE_NT_HEADERS* nt;
+    DWORD old;
+    game_build();
+    nt = (IMAGE_NT_HEADERS*)game_at((UINT)((IMAGE_DOS_HEADER*)game_at(0))->e_lfanew);
+    VirtualProtect(nt, sizeof *nt, PAGE_READWRITE, &old);
+    nt->FileHeader.TimeDateStamp++;
+    load_plugin();
+    check("nothing is hooked in another build", table_is_the_games() && log_has("unknown game build"));
+    create_device(&s, 320, 180);
+    create_scene(&s);
+    request();
+    frame(&s, 1, NULL);
+    check("and a request does nothing", state() == 1);
     destroy(&s, &a, &b);
     return g_failed;
 }
 
-static int run(const char* exe, const char* name)
+// ... nor when one function is not what it should be.
+static int other_bytes(void)
 {
-    char command[2 * MAX_PATH];
+    game_build();
+    *game_at(0x644450) = 0xE9;
+    load_plugin();
+    check("nothing is hooked when one function starts differently", table_is_the_games() && log_has("starts with E9"));
+    return g_failed;
+}
+
+// ---- hooks that make a circle -------------------------------------------
+
+static present_t g_steamNext;
+static int g_steam;
+static HRESULT STDMETHODCALLTYPE steam_present(IDXGISwapChain* s, UINT a, UINT b) { g_steam++; return g_steamNext(s, a, b); }
+
+static present_t g_slotNext;
+static HRESULT STDMETHODCALLTYPE slot_present(IDXGISwapChain* s, UINT a, UINT b)
+{
+    volatile int keep = 0;   // a call, not a jump
+    HRESULT hr = g_slotNext(s, a, b);
+    (void)keep;
+    return hr;
+}
+
+static void* real_present(void)
+{
+    scene s;
+    ULONG a, b;
+    void* p;
+    create_device(&s, 16, 16);
+    p = (*(void***)s.swap)[8];
+    DROP(s.swap);
+    ID3D11DeviceContext_Release(s.ctx);
+    ID3D11Device_Release(s.dev);
+    DestroyWindow(s.wnd);
+    (void)a; (void)b;
+    return p;
+}
+
+// The first version of the plugin: a function in the Present slot. This has to fill the stack.
+// With the path of an old .asi as argument the real one is used.
+static int old_design(const char* asi)
+{
+    void* real;
+    scene s;
+    DWORD code = 0;
+    game_build();
+    write_ini(1, 0, 300);
+    real = real_present();
+    if (asi && !LoadLibraryA(asi)) { printf("cannot load %s\n", asi); return 1; }
+    create_device(&s, 320, 180);
+    if (!asi) g_slotNext = (present_t)swap_slot(s.swap, 8, (void*)slot_present);
+    check("somebody's function is in the Present slot", (*(void***)s.swap)[8] != real);
+    hook_like_steam(real, (*(void***)s.swap)[8], (void*)steam_present, (void**)&g_steamNext);
+    __try { IDXGISwapChain_Present(s.swap, 0, 0); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { code = GetExceptionCode(); }
+    printf("        exception 0x%08lX after %d rounds\n", code, g_steam);
+    check("a hook in the Present slot and Steam's overlay fill the stack", code == EXCEPTION_STACK_OVERFLOW);
+    return g_failed;
+}
+
+static int overlay(void)
+{
+    void* real;
+    scene s;
+    ULONG a, b;
+    char* p;
+    game_build();
+    write_ini(2, 0, 300);
+    load_plugin();
+    real = real_present();
+    create_device(&s, 320, 180);
+    check("the Present slot holds the real Present", (*(void***)s.swap)[8] == real);
+    hook_like_steam(real, (*(void***)s.swap)[8], (void*)steam_present, (void**)&g_steamNext);
+    create_scene(&s);
+    g_endCalls = 0;
+    frame(&s, 2, NULL);
+    frame(&s, 2, NULL);
+    check("the overlay runs once per frame", g_steam == 2 && g_endCalls == 2);
+    run_trace(&s, 2);
+    p = trace_file("summary.txt");
+    check("a trace works with it, still once per frame", p && count_of(p, "draws=6 SKINNED=4") == 2 && g_steam == g_endCalls);
+    free(p);
+    check("everything is released", !destroy(&s, &a, &b) && !a);
+    return g_failed;
+}
+
+// The same trick on the game's own function and ours. Nobody is known to do it; the plugin must survive.
+static end_frame_t g_endNext;
+static int g_endRounds;
+static void __fastcall end_circle(game_renderer* r, void* edx, game_viewport* v, int present, int vsync)
+{
+    g_endRounds++;
+    g_endNext(r, edx, v, present, vsync);
+}
+
+static int circle(void)
+{
+    scene s;
+    game_build();
+    write_ini(1, 0, 300);
+    load_plugin();
+    create_device(&s, 320, 180);
+    create_scene(&s);
+    frame(&s, 2, NULL);
+    hook_like_steam(game_at(0x647DB0), *game_slot_at(0xEC), (void*)end_circle, (void**)&g_endNext);
+    frame(&s, 2, NULL);
+    printf("        %d rounds\n", g_endRounds);
+    check("a circle at the end of a frame is broken off", g_endRounds <= 4 && log_has("in a circle"));
+    request();
+    frame(&s, 2, NULL);
+    frame(&s, 2, NULL);
+    check("and no trace starts", state() != 2);
+    return g_failed;
+}
+
+static draw_t g_circleNext;
+static int g_drawRounds;
+static void STDMETHODCALLTYPE draw_circle(ID3D11DeviceContext* c, UINT a, UINT b) { g_drawRounds++; g_circleNext(c, a, b); }
+
+static int circle_draw(void)
+{
+    scene s;
+    void** table;
+    game_build();
+    write_ini(2, 0, 300);
+    load_plugin();
+    create_device(&s, 320, 180);
+    create_scene(&s);
+    frame(&s, 2, NULL);
+    table = *(void***)s.ctx;
+    request();
+    frame(&s, 2, NULL);
+    hook_like_steam(g_drawInUse, (*(void***)s.ctx)[13], (void*)draw_circle, (void**)&g_circleNext);
+    g_drawRounds = 0;
+    ID3D11DeviceContext_VSSetShader(s.ctx, s.vsQuad, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(s.ctx, s.psHud, NULL, 0);
+    ID3D11DeviceContext_Draw(s.ctx, 0, 0);
+    printf("        %d rounds\n", g_drawRounds);
+    check("a circle in a drawing function is broken off", g_drawRounds >= 1 && g_drawRounds <= 10 && log_has("in a circle"));
+    frame(&s, 2, NULL);
+    while (state()) Sleep(20);
+    check("the trace is given up and the context has its own table", *(void***)s.ctx == table && log_has("given up, a circle of hooks"));
+    return g_failed;
+}
+
+// ---- all of them --------------------------------------------------------
+
+static const struct { const char* name; int (*run)(void); } k_scenarios[] = {
+    { "normal", normal }, { "late", late }, { "refuse", refuse }, { "large", large }, { "other", other_name },
+    { "build", other_build }, { "bytes", other_bytes }, { "old", NULL }, { "overlay", overlay },
+    { "circle", circle }, { "circle-draw", circle_draw },
+};
+#define SCENARIOS (int)(sizeof k_scenarios / sizeof k_scenarios[0])
+
+// Starts a scenario in a folder of its own, with its output in a file.
+static HANDLE start(const char* name, char* out_path)
+{
+    char folder[MAX_PATH], exe[MAX_PATH], from[MAX_PATH], to[MAX_PATH], command[2 * MAX_PATH];
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     STARTUPINFOA si = { sizeof si };
     PROCESS_INFORMATION pi;
-    DWORD code = 1;
-    printf("%s\n", name);
-    fflush(stdout);
+    HANDLE out;
+    sprintf_s(folder, MAX_PATH, "%s\\%s", g_folder, name);
+    CreateDirectoryA(folder, NULL);
+    sprintf_s(to, MAX_PATH, "%s\\bioshock_infinite_dlaa.log", folder);
+    DeleteFileA(to);
+    sprintf_s(from, MAX_PATH, "%s\\bioshock_infinite_dlaa.asi", g_folder);
+    sprintf_s(to, MAX_PATH, "%s\\bioshock_infinite_dlaa.asi", folder);
+    CopyFileA(from, to, FALSE);
+    GetModuleFileNameA(NULL, from, MAX_PATH);
+    sprintf_s(exe, MAX_PATH, "%s\\%s.exe", folder, strcmp(name, "other") ? "BioShockInfinite" : "other");
+    CopyFileA(from, exe, FALSE);
+    sprintf_s(out_path, MAX_PATH, "%s\\output.txt", folder);
+    out = CreateFileA(out_path, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = out;
     sprintf_s(command, sizeof command, "\"%s\" %s%s", exe, name, g_hardware ? " hardware" : "");
-    if (!CreateProcessA(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) return 1;
-    if (WaitForSingleObject(pi.hProcess, 60000) == WAIT_TIMEOUT) { printf("  FAIL  it hangs\n"); TerminateProcess(pi.hProcess, 1); }
-    GetExitCodeProcess(pi.hProcess, &code);
+    if (!CreateProcessA(exe, command, NULL, NULL, TRUE, 0, NULL, folder, &si, &pi)) pi.hProcess = NULL;
+    else CloseHandle(pi.hThread);
+    CloseHandle(out);
+    return pi.hProcess;
+}
+
+static int finish(const char* name, HANDLE h, const char* out_path)
+{
+    DWORD code = 1;
+    char* text;
+    printf("%s\n", name);
+    if (!h) { printf("  FAIL  cannot start it\n"); return 1; }
+    if (WaitForSingleObject(h, 50000) == WAIT_TIMEOUT) { printf("  FAIL  it hangs\n"); TerminateProcess(h, 1); }
+    GetExitCodeProcess(h, &code);
+    CloseHandle(h);
+    text = read_file(out_path);
+    printf("%s", text ? text : "");
     if (code > 1) printf("  FAIL  exit code 0x%08lX\n", code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (!text || !strstr(text, "  ok  ")) { printf("  FAIL  it checked nothing\n"); code = 1; }
+    free(text);
+    fflush(stdout);
     return code != 0;
 }
 
 int main(int argc, char** argv)
 {
-    char exe[MAX_PATH], other[MAX_PATH];
+    char out[SCENARIOS][MAX_PATH];
+    HANDLE h[SCENARIOS];
     char* slash;
-    int bad = 0;
-    GetModuleFileNameA(NULL, exe, MAX_PATH);
-    strcpy_s(g_folder, MAX_PATH, exe);
+    double t = now();
+    int i, bad = 0;
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);   // no crash reports from here
+    GetModuleFileNameA(NULL, g_folder, MAX_PATH);
     slash = strrchr(g_folder, '\\');
     if (slash) *slash = 0;
     g_hardware = !strcmp(argv[argc - 1], "hardware");
     argc -= g_hardware;
     if (argc > 1) {
-        if (!strcmp(argv[1], "normal")) return normal();
-        if (!strcmp(argv[1], "late")) return late();
-        if (!strcmp(argv[1], "refuse")) return refuse();
-        if (!strcmp(argv[1], "large")) return large();
-        if (!strcmp(argv[1], "other")) return other_name();
+        if (!strcmp(argv[1], "old")) return old_design(argc > 2 ? argv[2] : NULL);
+        for (i = 0; i < SCENARIOS; i++) if (!strcmp(argv[1], k_scenarios[i].name)) return k_scenarios[i].run();
         return 1;
     }
-    bad |= run(exe, "normal");
-    bad |= run(exe, "late");
-    bad |= run(exe, "refuse");
-    bad |= run(exe, "large");
-    sprintf_s(other, MAX_PATH, "%s\\other.exe", g_folder);
-    CopyFileA(exe, other, FALSE);
-    bad |= run(other, "other");
-    printf(bad ? "FAILED\n" : "all passed\n");
+    // "normal" measures time, so it runs alone.
+    for (i = 0; i < SCENARIOS; i++) {
+        if (i == 1) { int k; for (k = 1; k < SCENARIOS; k++) h[k] = start(k_scenarios[k].name, out[k]); }
+        if (i == 0) h[0] = start(k_scenarios[0].name, out[0]);
+        bad |= finish(k_scenarios[i].name, h[i], out[i]);
+    }
+    printf("%s, %.1f s\n", bad ? "FAILED" : "all passed", now() - t);
     return bad;
 }
