@@ -9,6 +9,7 @@ cbuffer Character : register(b0)
     float4 Origin, Extension;                  // of the mesh, whose positions are packed
     float2 Size, Jitter;
     uint Weapon;                               // 1: Stencil is there
+    uint Held;                                 // 1: this is the weapon or the arms, which the stencil marks
 };
 Texture2D<float> Depth : register(t0);
 Texture2D<uint2> Stencil : register(t1);
@@ -44,7 +45,7 @@ float2 motion(point_now i) : SV_Target
 {
     int3 pixel = int3(i.at.xy, 0);
     float slope = fwidth(i.at.z);
-    if (Weapon && (Stencil.Load(pixel).g & 0x80)) discard;
+    if (Weapon && (Stencil.Load(pixel).g >> 7 & 1) != Held) discard;
     // Something else is in front, or this is not where the game has put it.
     if (abs(i.at.z - Depth.Load(pixel)) > 2e-6 + 0.1 * slope) discard;
     if (!(i.old.w > 0)) discard;

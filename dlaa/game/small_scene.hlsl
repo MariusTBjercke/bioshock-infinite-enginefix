@@ -33,19 +33,25 @@ float3 bounded(int2 at)
     return c / (1 + max(c.r, max(c.g, c.b)));
 }
 
-// Takes some of the four neighbours away from each pixel: as much as goes without leaving 0 to 1, so strong
-// edges get less than fine detail (the idea of AMD's RCAS). At most a quarter brighter than anything around
-// it, or a small lamp would explode on the way back.
+float light(float3 c) { return dot(c, float3(0.25, 0.5, 0.25)); }
+
+// Moves the brightness of each pixel away from the mean of the eight pixels up to two steps away. Two steps, because
+// one of 3840 is too fine to be seen, and DLSS leaves little detail that fine. It may leave the range of its
+// nearest neighbours by a quarter at most, so edges get no wide halo. The colour stays, only its brightness changes.
+// At most a quarter brighter than anything around it, or a small lamp would explode on the way back.
 float4 sharpen(float4 at : SV_Position) : SV_Target
 {
     int2 p = int2(at.xy);
     float4 was = From.Load(int3(p, 0));
     float3 e = bounded(p), a = bounded(p + int2(0, -1)), b = bounded(p + int2(-1, 0)), c = bounded(p + int2(1, 0)), d = bounded(p + int2(0, 1));
-    float3 low = min(min(a, b), min(c, d)), high = max(max(a, b), max(c, d));
-    float3 room = min(low / max(4 * high, 1e-6), (1 - high) / max(4 - 4 * low, 1e-6));
-    float take = min(min(room.r, min(room.g, room.b)), 0.1875) * Sharpness;
-    float3 s = max((e - take * (a + b + c + d)) / (1 - 4 * take), 0);
-    float top = max(max(high.r, max(high.g, high.b)), max(e.r, max(e.g, e.b)));
+    float y = light(e), ya = light(a), yb = light(b), yc = light(c), yd = light(d);
+    float far = light(bounded(p + int2(0, -2))) + light(bounded(p + int2(-2, 0))) + light(bounded(p + int2(2, 0))) + light(bounded(p + int2(0, 2)));
+    float low = min(y, min(min(ya, yb), min(yc, yd))), high = max(y, max(max(ya, yb), max(yc, yd)));
+    float over = 0.25 * Sharpness * (high - low);
+    float want = y + 1.5 * Sharpness * (y - (2 * (ya + yb + yc + yd) + far) / 12);
+    want = max(clamp(want, low - over, high + over), 0.7 * low);
+    float3 s = e * (want / max(y, 1e-6)), near = max(max(max(a, b), max(c, d)), e);
+    float top = max(near.r, max(near.g, near.b));
     float most = 1.25 * top / (1 - top);
     float now = max(s.r, max(s.g, s.b)), limit = most / (1 + most);
     s *= min(1, limit / max(now, 1e-6));

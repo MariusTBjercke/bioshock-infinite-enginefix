@@ -12,6 +12,9 @@
 // The same character in the last frame: same mesh buffers, index range and layout, and the nearest
 // body. In six traces the right one had moved 44 units at most, and the next one was at least 6.7 times
 // as far. When it is not clear, the camera's motion stays.
+//
+// The weapon and the arms are drawn like characters, but mark their pixels in the stencil. They breathe and
+// sway by a few pixels, so "it stands still on the screen" (motion.hlsl) is only for when they have no partner.
 
 #include "characters.h"
 #include "game_build.h"
@@ -44,6 +47,7 @@ typedef struct {
     UINT stride[STREAMS], offset[STREAMS], index_offset, start, triangles;
     DXGI_FORMAT index_format;
     int base;
+    int held;                 // the weapon or the arms
     // How it stands
     float body[3];            // a point of it in the world
     float local[16], origin[4], extension[4], bones[210 * 4];
@@ -56,7 +60,7 @@ typedef struct { character* c[MOST]; int n; } list;
 typedef struct {
     float bones[210 * 4], old_bones[210 * 4], local[16], old_local[16], vp[16], old_vp[16];
     float origin[4], extension[4], size[2], jitter[2];
-    UINT weapon, unused[3];
+    UINT weapon, held, unused[2];
 } constants;
 
 static list g_lists[2], *g_now = &g_lists[0], *g_old = &g_lists[1];
@@ -71,6 +75,7 @@ static ID3D11Buffer* g_constants;
 #define TIMERS 4
 static struct { ID3D11Query *whole, *from, *to; int used; } g_timer[TIMERS];
 static UINT g_nextTimer;
+static struct { ID3D11Query* q; int used, open; } g_seen;   // counts the pixels of the weapon
 
 // ---- reading a draw -----------------------------------------------------
 
@@ -89,14 +94,15 @@ static const float* constants_of(const char* renderer, int slot, UINT bytes)
 }
 
 // Into the scene colour, with depth: not depth alone, shadows, lights or something translucent.
-static int is_base_pass(ID3D11DeviceContext* c)
+// held: it marks the weapon's pixels.
+static int is_base_pass(ID3D11DeviceContext* c, int* held)
 {
     ID3D11RenderTargetView* target = NULL;
     ID3D11DepthStencilView* depth = NULL;
     ID3D11DepthStencilState* state = NULL;
     D3D11_RENDER_TARGET_VIEW_DESC t = { 0 };
     D3D11_DEPTH_STENCIL_DESC d = { 0 };
-    UINT ref;
+    UINT ref = 0;
     int both;
     ID3D11DeviceContext_OMGetRenderTargets(c, 1, &target, &depth);
     both = target && depth;
@@ -106,6 +112,7 @@ static int is_base_pass(ID3D11DeviceContext* c)
         if (state) ID3D11DepthStencilState_GetDesc(state, &d);
     }
     DROP(target); DROP(depth); DROP(state);
+    *held = d.StencilEnable && d.StencilWriteMask & ref & 0x80 && d.FrontFace.StencilPassOp == D3D11_STENCIL_OP_REPLACE;
     return both && t.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && d.DepthEnable && d.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL;
 }
 
@@ -123,14 +130,14 @@ static void read_draw(const char* renderer, ID3D11DeviceContext* c, int base, UI
     D3D11_PRIMITIVE_TOPOLOGY topology;
     character* o;
     float p[3];
-    int i, k;
+    int i, k, held;
     g_count.other++;
     if (*(const UINT*)(renderer + RENDERER_INSTANCES) > 1 || !triangles) return;
     globals = constants_of(renderer, 0, max(g_skin.origin, g_skin.extension) + 16);
     view = constants_of(renderer, 1, 64);
     bones = constants_of(renderer, 3, sizeof o->bones);
     // The view's matrix says that this is the picture, and also that this memory is what we think.
-    if (!globals || !view || !bones || !camera_is_bound(view) || !is_base_pass(c)) return;
+    if (!globals || !view || !bones || !camera_is_bound(view) || !is_base_pass(c, &held)) return;
     ID3D11DeviceContext_IAGetPrimitiveTopology(c, &topology);
     if (topology != D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) return;
     g_count.other--;
@@ -156,7 +163,7 @@ static void read_draw(const char* renderer, ID3D11DeviceContext* c, int base, UI
     ID3D11DeviceContext_IAGetVertexBuffers(c, 0, STREAMS, o->stream, o->stride, o->offset);
     ID3D11DeviceContext_IAGetIndexBuffer(c, &o->indices, &o->index_format, &o->index_offset);
     ID3D11DeviceContext_IAGetInputLayout(c, &o->layout);
-    o->base = base; o->start = start; o->triangles = triangles;
+    o->base = base; o->start = start; o->triangles = triangles; o->held = held;
     // The game draws some a second time with another material.
     for (k = 0; k < g_now->n && memcmp(o, g_now->c[k], sizeof *o); k++) { }
     if (!o->stream[0] || !o->indices || !o->layout || k < g_now->n) { drop_mesh(o); return; }
@@ -221,7 +228,9 @@ int characters_open(ID3D11Device* device)
 {
     D3D11_BUFFER_DESC b = { sizeof(constants), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
     D3D11_QUERY_DESC whole = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }, point = { D3D11_QUERY_TIMESTAMP, 0 };
+    D3D11_QUERY_DESC pixels = { D3D11_QUERY_OCCLUSION, 0 };
     int i;
+    ID3D11Device_CreateQuery(device, &pixels, &g_seen.q);
     for (i = 0; i < TIMERS; i++) {   // without them it only cannot tell the time
         ID3D11Device_CreateQuery(device, &whole, &g_timer[i].whole);
         ID3D11Device_CreateQuery(device, &point, &g_timer[i].from);
@@ -236,6 +245,7 @@ int characters_open(ID3D11Device* device)
 void characters_close(void)
 {
     int i;
+    DROP(g_seen.q); g_seen.used = g_seen.open = 0;
     DROP(g_body); DROP(g_motion); DROP(g_picture); DROP(g_constants);
     for (i = 0; i < TIMERS; i++) { DROP(g_timer[i].whole); DROP(g_timer[i].from); DROP(g_timer[i].to); g_timer[i].used = 0; }
 }
@@ -268,6 +278,21 @@ static void timer_stop(ID3D11DeviceContext* c, int i)
     g_timer[i].used = 1;
 }
 
+static void count_held(ID3D11DeviceContext* c, int held)
+{
+    UINT64 n;
+    if (!g_seen.q || held == g_seen.open) return;
+    if (!held) { ID3D11DeviceContext_End(c, (ID3D11Asynchronous*)g_seen.q); g_seen.open = 0; g_seen.used = 1; return; }
+    if (g_seen.used) {
+        if (ID3D11DeviceContext_GetData(c, (ID3D11Asynchronous*)g_seen.q, &n, sizeof n, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) return;
+        g_count.held_pixels += (double)n;
+        g_count.held_frames++;
+        g_seen.used = 0;
+    }
+    ID3D11DeviceContext_Begin(c, (ID3D11Asynchronous*)g_seen.q);
+    g_seen.open = 1;
+}
+
 static void draw_all(ID3D11DeviceContext* c, const camera* now, const camera* before, int stencil, int picture)
 {
     static constants k;   // too large for the stack; one thread
@@ -287,6 +312,8 @@ static void draw_all(ID3D11DeviceContext* c, const camera* now, const camera* be
             ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &g_constants);
             ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &g_constants);
         }
+        // Without the stencil nothing tells the weapon's pixels from the world's, but the depth still does.
+        k.held = (UINT)o->held;
         memcpy(k.bones, o->bones, sizeof k.bones);
         memcpy(k.old_bones, old->bones, sizeof k.old_bones);
         memcpy(k.local, o->local, sizeof k.local);
@@ -297,9 +324,12 @@ static void draw_all(ID3D11DeviceContext* c, const camera* now, const camera* be
         ID3D11DeviceContext_IASetInputLayout(c, o->layout);
         ID3D11DeviceContext_IASetVertexBuffers(c, 0, STREAMS, o->stream, o->stride, o->offset);
         ID3D11DeviceContext_IASetIndexBuffer(c, o->indices, o->index_format, o->index_offset);
+        count_held(c, o->held);
         ID3D11DeviceContext_DrawIndexed(c, o->triangles * 3, o->start, o->base);
         g_count.drawn++;
+        g_count.held += o->held;
     }
+    count_held(c, 0);
 }
 
 void characters_draw(ID3D11DeviceContext* c, const camera* now, const camera* before, int stencil, int picture)

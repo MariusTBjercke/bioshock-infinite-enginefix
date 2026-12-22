@@ -324,8 +324,9 @@ static void summary(void)
         characters_counted(&n);
         if (n.frames && (n.seen || n.other))
             logf_("characters: %.1f draws a frame, %.1f with motion of their own (%u new, %u unclear, %u too many in all), %.1f in shadows and other passes; "
-                  "%.2f ms of the game's thread and %.2f ms of the card a frame, %u KB", (double)n.seen / n.frames,
-                  (double)n.drawn / n.frames, n.fresh, n.unclear, n.full, (double)n.other / n.frames, n.cpu_ms / n.frames, n.gpu_ms / max(n.gpu_frames, 1), n.kb);
+                  "%.2f ms of the game's thread and %.2f ms of the card a frame, %u KB; weapon and arms: %.1f draws a frame, %.0f pixels", (double)n.seen / n.frames,
+                  (double)n.drawn / n.frames, n.fresh, n.unclear, n.full, (double)n.other / n.frames, n.cpu_ms / n.frames, n.gpu_ms / max(n.gpu_frames, 1), n.kb,
+                  (double)n.held / n.frames, n.held_pixels / max(n.held_frames, 1));
     }
     if (t.on.frames) logf_("frame time: on, %u frames, median %.2f ms, 99%% below %.2f ms", t.on.frames, part_below(&t.on, 0.5), part_below(&t.on, 0.99));
     if (t.off.frames) logf_("frame time: off, %u frames, median %.2f ms, 99%% below %.2f ms", t.off.frames, part_below(&t.off, 0.5), part_below(&t.off, 0.99));

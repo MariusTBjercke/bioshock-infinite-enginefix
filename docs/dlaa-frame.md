@@ -279,7 +279,9 @@ So `LocalToWorld` alone is not enough for people; the bones are needed.
 ### Recommended motion vectors
 
 1. **Weapon, first picture:** zero motion where stencil is `0x80`. It follows the camera, so camera motion would
-   be wrong by the whole turn (21 pixels or more in A). Zero leaves the sway of 0.5 to 2 pixels.
+   be wrong by the whole turn (21 pixels or more in A). Zero leaves the sway of 0.5 to 2 pixels. **That was too much:**
+   in the game its textures were blurred and it had ghosts from breathing (2026-12-22). The two draws are skinned like the
+   others, so they now get their own motion, told apart by the stencil. Zero is left for a weapon just drawn.
 2. **Skinned draws:** *built another way, see below.* The first idea: draw them again with the bones of the last frame, right after the game's own draw in the
    base pass. The vertex buffers, index buffer and current constants are bound then; put our shaders and an
    RG16F target in, test against the finished depth without writing, and put the state back. All 31 skinned

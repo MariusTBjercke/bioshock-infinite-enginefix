@@ -27,7 +27,7 @@ static skin g_skins[2 * MESH_VERTICES];
 static unsigned short g_indices[2 * MESH_TRIANGLES * 3];
 
 enum { KNOWN, SHIFTED, UNKNOWN, KINDS };         // shader: the game's, one that moves the vertices further, another one
-typedef struct { int on, mesh, kind, own, instances; double at[3], yaw, bend; } actor;   // own: gets a motion of its own
+typedef struct { int on, mesh, kind, own, instances, held; double at[3], yaw, bend; } actor;   // own: gets a motion of its own; held: the weapon
 typedef struct { actor a[ACTORS]; float local[ACTORS][16], bones[ACTORS][840]; } pose;
 
 static struct {
@@ -35,11 +35,12 @@ static struct {
     game_state state[KINDS];
     ID3D11PixelShader* z;
     ID3D11BlendState* nearest;
+    ID3D11DepthStencilState* mark;
     ID3D11RasterizerState* both_sides;
     ID3D11RenderTargetView* depth;
     ID3D11Buffer* buffer[4];
     pose* poses;
-    struct { double z, want[2]; int own, edge; }* pixel;
+    struct { double z, want[2]; int own, edge, held; }* pixel;
     UINT w, h;
     int own_pixels, other_pixels;
     int broken;                                  // 1: too few bones, 2: at an address that is none
@@ -154,7 +155,12 @@ static void draw_actors(scene* s)
     for (i = 0; i < ACTORS; i++) if (o->a[i].on) draw_actor(o, i);
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &s->hdr, s->dsv);
     ID3D11DeviceContext_ClearDepthStencilView(c, s->dsv, D3D11_CLEAR_DEPTH, 1, 0);
-    for (i = 0; i < ACTORS; i++) if (o->a[i].on) { draw_actor(o, i); if (i == 1) draw_actor(o, i); }
+    for (i = 0; i < ACTORS; i++) if (o->a[i].on) {
+        if (o->a[i].held) ID3D11DeviceContext_OMSetDepthStencilState(c, act.mark, 0x80);
+        else ID3D11DeviceContext_OMSetDepthStencilState(c, s->zWrite, 0);
+        draw_actor(o, i);
+        if (i == 1) draw_actor(o, i);
+    }
 
     // The finished depth: the hills and the characters, whatever is in front.
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &act.depth, NULL);
@@ -243,10 +249,13 @@ static void find_truth(void)
             for (k = 0; k < 3; k++) { z += w[k] * clip[k][2] / clip[k][3]; sum += w[k] / clip[k][3]; }
             // Where two surfaces go through each other either may win.
             if (fabs(z - act.pixel[y * act.w + x].z) < 3e-5 + 0.25 * slope) act.pixel[y * act.w + x].edge = 1;
+            // A hill in front of the weapon: the game would never show it.
+            if (o->a[i].held && z >= act.pixel[y * act.w + x].z && act.pixel[y * act.w + x].own < 0) act.pixel[y * act.w + x].edge = 1;
             if (z >= act.pixel[y * act.w + x].z) continue;
             for (k = 0; k < 3; k++) for (n = 0; n < 4; n++) was[n] += w[k] / clip[k][3] / sum * old[k][n];
             act.pixel[y * act.w + x].z = z;
             act.pixel[y * act.w + x].own = o->a[i].own;
+            act.pixel[y * act.w + x].held = o->a[i].held;
             act.pixel[y * act.w + x].want[0] = (was[0] / was[3] + 1) * act.w / 2 - px;
             act.pixel[y * act.w + x].want[1] = (1 - was[1] / was[3]) * act.h / 2 - py;
         }
@@ -262,6 +271,7 @@ static int actor_truth(UINT x, UINT y, double* want)
     if (cam.message.flags & DSF_DLSS5_FRAME_RESET) return 1;
     want[0] = act.pixel[y * act.w + x].want[0];
     want[1] = act.pixel[y * act.w + x].want[1];
+    if (act.pixel[y * act.w + x].held && !act.pixel[y * act.w + x].own) want[0] = want[1] = 0;   // stands still on the screen
     return 1;
 }
 
@@ -277,6 +287,7 @@ static void act_open(scene* s)
         { "BLENDWEIGHT", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
     static const char* const k_shift[KINDS] = { "0", "6", "0" };
     D3D11_BLEND_DESC blend = { 0 };
+    D3D11_DEPTH_STENCIL_DESC z = { 0 };
     D3D11_RASTERIZER_DESC raster = { D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE };
     ID3DBlob* code = NULL;
     char* text = _strdup(k_skin);
@@ -311,6 +322,13 @@ static void act_open(scene* s)
     blend.RenderTarget[0].RenderTargetWriteMask = 15;
     ID3D11Device_CreateBlendState(s->dev, &blend, &act.nearest);
     ID3D11Device_CreateRasterizerState(s->dev, &raster, &act.both_sides);
+    z.DepthEnable = TRUE; z.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; z.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+    z.StencilEnable = TRUE; z.StencilReadMask = 0xFF; z.StencilWriteMask = 0x80;
+    z.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+    z.FrontFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE;
+    z.FrontFace.StencilFailOp = z.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+    z.BackFace = z.FrontFace;
+    ID3D11Device_CreateDepthStencilState(s->dev, &z, &act.mark);
     ID3D11Device_CreateRenderTargetView(s->dev, (ID3D11Resource*)rt.depth, NULL, &act.depth);
     g_constants[0].data = g_globals; g_constants[0].size = sizeof g_globals;
     g_constants[1].data = g_view1; g_constants[1].size = sizeof g_view1;
@@ -327,7 +345,7 @@ static void act_close(void)
     ID3D11DeviceContext_VSSetConstantBuffers(g_renderer.context, 0, 4, none);
     for (i = 0; i < KINDS; i++) { DROP(act.state[i].vs); DROP(act.state[i].layout); }
     for (i = 0; i < 4; i++) DROP(act.buffer[i]);
-    DROP(act.place); DROP(act.skin); DROP(act.index); DROP(act.z); DROP(act.nearest); DROP(act.both_sides); DROP(act.depth);
+    DROP(act.place); DROP(act.skin); DROP(act.index); DROP(act.z); DROP(act.mark); DROP(act.nearest); DROP(act.both_sides); DROP(act.depth);
     g_renderer.constants = NULL;
 }
 
@@ -537,6 +555,44 @@ static int dlaa_characters(void)
     rt.camera = draw_camera;
     cam_close(&s);
     check("the summary counts them", log_has("characters: ") && log_has("with motion of their own"));
+    return g_failed;
+}
+
+// The weapon follows the camera and sways. Someone walks by behind it.
+static int dlaa_weapon(void)
+{
+    scene s;
+    actor a[ACTORS] = { { 0 } };
+    int i, bad = 0;
+    double worst = 0, largest = 0;
+    long own = 0;
+    check("the helper gets ready", act_ready(&s, "debug_copy=1"));
+    a[0].on = a[0].held = 1;
+    a[1].on = 1; a[1].mesh = 1;
+    stand(&a[1], 0, -120, -40, 420);
+    for (i = 0; i < 24; i++) {
+        stand(&a[0], i, -40 + 1.5 * sin(i * 0.5), -20 + 1.2 * cos(i * 0.4), 160);
+        a[0].yaw = 0.4 + 0.006 * i; a[0].bend = 0.02 * sin(i * 0.6);
+        a[1].at[0] += 6;
+        act_frame(&s, i, a);
+        a[0].own = a[1].own = 1;
+        if (!i) { check("in the first frame it stands still", act_good(0, 1) || cam.message.flags & DSF_DLSS5_FRAME_RESET); continue; }
+        bad += !act_good(1, 0);
+        worst = max(worst, cam.worst); largest = max(largest, cam.largest); own += act.own_pixels;
+    }
+    printf("        23 frames, %ld pixels, largest motion %.1f pixels, error %.5f\n", own, largest, worst);
+    check("a swaying weapon with someone behind it: every vector is right", !bad);
+    a[0].on = 0; act_frame(&s, i++, a);
+    a[0].on = 1; a[0].own = 0;
+    stand(&a[0], i, -40, -20, 160);
+    act_frame(&s, i++, a);
+    check("just drawn: it stands still on the screen", act_good(1, 1));
+    check("the context's state is untouched, the picture came back", rt.same_state && !rt.wrong);
+    act_close();
+    cam.truth = NULL;
+    rt.camera = draw_camera;
+    cam_close(&s);
+    check("the log counts it", log_has("weapon and arms: ") && !log_has("weapon and arms: 0.0"));
     return g_failed;
 }
 

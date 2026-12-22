@@ -135,7 +135,7 @@ ScreenPercentage at 100.
    view whose address and 64 matrix bytes the game hands to the shaders. When none fits, the frame is left alone and
    counted (`frames without a known camera` in the log); after too many in a row of play it is switched off.
 3. **Motion vectors** (`game/motion.hlsl`) from depth and the matrices of this picture and the last one that came
-   back. The weapon (stencil `0x80`) gets none, because it follows the camera. This pass changes the context's state
+   back. The weapon and the arms (stencil `0x80`) follow the camera, so they get none here; their own sway is drawn over it with the characters. This pass changes the context's state
    and puts it back.
 4. **Characters** (`game/characters.c`, `characters=1`). After each of the game's own draws of a character its bones and
    matrix are copied from the renderer's memory; nothing is drawn or changed there. At the insert point all of them are
@@ -155,9 +155,9 @@ ScreenPercentage at 100.
    Numbers: [docs/validation/dlaa-game-2026-12-22.md](../docs/validation/dlaa-game-2026-12-22.md).
 
 **Sharpness** (`[dlaa] sharpness=`, 0 to 1, or the menu; default 0). DLSS has no sharpening of its own any more, so the plugin does it
-after DLSS, before bloom and tone mapping (`sharpen` in `game/small_scene.hlsl`). Strong edges get less than fine detail, and nothing
-gets more than a quarter brighter than what is around it. Quality on the still test camera: detail 97% of the reference
-without it, 105% with 0.3, 118% with 0.6, 157% with 1; the error grows from 0.257 to 0.323, 0.525 and 1.261.
+after DLSS, before bloom and tone mapping (`sharpen` in `game/small_scene.hlsl`). It raises detail one and two pixels wide, in
+brightness only, and a pixel may leave the range of its neighbours by a quarter at most. Nothing gets more than a quarter
+brighter than what is around it. A first version worked on the nearest pixels only and could not be seen at 3840x2160.
 
 **Quality, Balanced, Performance.** `[dlaa] mode=`, or the line "Mode" in the menu. The game draws its scene with 2/3, 0.58
 or 1/2 of the width and height in the corner of its own full-size textures, and DLSS makes the full picture of it
@@ -190,7 +190,7 @@ jitter has not been seen.
 | Setting | What it should look like |
 |---|---|
 | `debug_jitter_x=40`, `debug_jitter_y=-25` (with `bypass=1`) | Everything in the world and the weapon is 40 pixels to the right and 25 up, light, shadows and decals with it. HUD and crosshair stay. |
-| `debug_motion=1` (with `bypass=1`) | Even grey when still. Turning right makes everything more red, looking down more green. The weapon stays grey. People who move have another colour than what is behind them; compare with `characters=0`. |
+| `debug_motion=1` (with `bypass=1`) | Even grey when still. Turning right makes everything more red, looking down more green. The weapon is nearly grey: only its own sway shows. People who move have another colour than what is behind them; compare with `characters=0`. |
 | `debug_copy=1` (with `bypass=0`) | The normal picture, shaking by less than a pixel |
 | `small_scene=1` | The whole picture, softer, with a sharp HUD, and bloom, light shafts and blur where they belong. No helper is used. [What it does](../docs/dlaa-upscaling.md) |
 | all 0 (with `bypass=0`) | DLAA |

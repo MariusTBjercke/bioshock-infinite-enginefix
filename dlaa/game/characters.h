@@ -21,5 +21,6 @@ void characters_forget(void);
 void characters_frame_end(void);
 
 // seen: in the picture, other: shadows, depth alone and what is not understood. Since the last call; the drawing thread may be adding to it, a number may be off by one.
-typedef struct { UINT frames, seen, other, drawn, fresh, unclear, full, kb; double cpu_ms, gpu_ms; UINT gpu_frames; } characters_count;
+// held: draws of the weapon and the arms with their own motion; held_pixels: how many pixels got it, in held_frames of the frames.
+typedef struct { UINT frames, seen, other, drawn, fresh, unclear, full, kb; double cpu_ms, gpu_ms; UINT gpu_frames, held, held_frames; double held_pixels; } characters_count;
 void characters_counted(characters_count* out);

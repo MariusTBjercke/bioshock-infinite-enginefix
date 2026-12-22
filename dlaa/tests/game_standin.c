@@ -1027,7 +1027,7 @@ static const struct { const char* name; int (*run)(void); } k_scenarios[] = {
     { "rt-exit", rt_exit }, { "rt-large", rt_large },
     { "dlaa-motion", dlaa_motion }, { "dlaa-frames", dlaa_frames }, { "dlaa-jitter", dlaa_jitter }, { "dlaa-view", dlaa_view },
     { "dlaa-missing", dlaa_missing }, { "dlaa-refused", dlaa_refused }, { "dlaa-bytes", dlaa_bytes },
-    { "dlaa-characters", dlaa_characters }, { "dlaa-characters-off", dlaa_characters_off },
+    { "dlaa-characters", dlaa_characters }, { "dlaa-weapon", dlaa_weapon }, { "dlaa-characters-off", dlaa_characters_off },
     { "dlaa-small", small_plain }, { "dlaa-quality", small_quality }, { "dlaa-quality-motion", small_motion }, { "dlaa-modes", small_modes },
     { "dlaa-characters-bytes", dlaa_characters_bytes }, { "dlaa-characters-view", dlaa_characters_view },
 };

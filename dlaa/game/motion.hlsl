@@ -19,7 +19,7 @@ float4 corner(uint i : SV_VertexID) : SV_Position
 float2 motion(float4 at : SV_Position) : SV_Target
 {
     int3 pixel = int3(at.xy, 0);
-    // The weapon follows the camera: it stays where it is.
+    // The weapon follows the camera: it stays where it is, and characters.hlsl adds its sway.
     if (Weapon && (Stencil.Load(pixel).g & 0x80)) return 0;
     float2 now = (at.xy - Jitter) / Size;
     float4 then = mul(float4(now.x * 2 - 1, 1 - now.y * 2, Depth.Load(pixel), 1), Reproject);

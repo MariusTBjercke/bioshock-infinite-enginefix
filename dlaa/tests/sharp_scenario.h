@@ -31,22 +31,23 @@ static void sharp_in(const scene* s, int x, int y, double* c)
     for (i = 0; i < 3; i++) c[i] /= top;
 }
 
+static double sharp_light(const double* c) { return (c[0] + 2 * c[1] + c[2]) / 4; }
+
 static void sharp_want(const scene* s, int x, int y, double sharpness, double* out)
 {
-    double n[5][3], take = 0.1875, top = 0, now = 0, most;
+    static const int k_at[9][2] = { { 0, 0 }, { 0, -1 }, { -1, 0 }, { 1, 0 }, { 0, 1 }, { 0, -2 }, { -2, 0 }, { 2, 0 }, { 0, 2 } };
+    double c[9][3], l[9], low = 1, high = 0, mean = 0, want, top = 0, now = 0, most;
     int i, k;
-    sharp_in(s, x, y, n[0]); sharp_in(s, x, y - 1, n[1]); sharp_in(s, x - 1, y, n[2]); sharp_in(s, x + 1, y, n[3]); sharp_in(s, x, y + 1, n[4]);
-    for (i = 0; i < 3; i++) {
-        double low = 1, high = 0;
-        for (k = 1; k < 5; k++) { low = min(low, n[k][i]); high = max(high, n[k][i]); }
-        take = min(take, min(low / max(4 * high, 1e-6), (1 - high) / max(4 - 4 * low, 1e-6)));
-        top = max(top, max(high, n[0][i]));
+    for (k = 0; k < 9; k++) {
+        sharp_in(s, x + k_at[k][0], y + k_at[k][1], c[k]);
+        l[k] = sharp_light(c[k]);
+        if (k) mean += l[k] * (k < 5 ? 2 : 1) / 12;
+        if (k < 5) { low = min(low, l[k]); high = max(high, l[k]); for (i = 0; i < 3; i++) top = max(top, c[k][i]); }
     }
-    take *= sharpness;
-    for (i = 0; i < 3; i++) {
-        out[i] = max(0, (n[0][i] - take * (n[1][i] + n[2][i] + n[3][i] + n[4][i])) / (1 - 4 * take));
-        now = max(now, out[i]);
-    }
+    want = l[0] + 1.5 * sharpness * (l[0] - mean);
+    want = max(low - sharpness * (high - low) / 4, min(high + sharpness * (high - low) / 4, want));
+    want = max(want, 0.7 * low);
+    for (i = 0; i < 3; i++) { out[i] = c[0][i] * want / max(l[0], 1e-6); now = max(now, out[i]); }
     most = 1.25 * top / (1 - top);
     most /= 1 + most;
     for (i = 0; i < 3; i++) out[i] = out[i] * min(1, most / max(now, 1e-6)) / (1 - min(now, most));
@@ -93,7 +94,7 @@ static int sharp(void)
                 if (x == W - 20 && y == 20) { lamp = g; continue; }
                 worst = max(worst, d);
                 changed += fabs(g - from_half(was[i])) / (W * H);
-                if (x > W / 2 + 1 && (abs(x - W + 20) > 1 || abs(y - 20) > 1)) flat = max(flat, fabs(g - 0.25));
+                if (x > W / 2 + 2 && (abs(x - W + 20) > 2 || abs(y - 20) > 2)) flat = max(flat, fabs(g - 0.25));
             }
         }
         ID3D11DeviceContext_Unmap(s.ctx, (ID3D11Resource*)rt.read, 0);
