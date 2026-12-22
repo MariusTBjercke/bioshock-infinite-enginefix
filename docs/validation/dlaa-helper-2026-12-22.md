@@ -5,7 +5,7 @@ Synthetic scene, no game code involved. RTX 5070 Ti, driver 621.40, `nvngx_dlss.
 (SHA-256 `d00b5b0a…6123e`, valid NVIDIA signature), preset K.
 
 **The game was running during every test** (GPU about 80 % busy), so the times are too high and
-noisy. Repeat them with an idle GPU before using them as a budget.
+noisy. The cost was measured again with the game closed; see below.
 
 ## Works
 
@@ -29,6 +29,18 @@ the copy back.
 
 DLSS itself costs about the same in every mode, so upscaling saves what the game saves by
 rendering fewer pixels.
+
+### Again with the game closed
+
+Same day, same build, 300 frames each, 0 bad. **Use these figures as the budget.**
+
+| Mode | Evaluate, median (p95) | Round trip, median (p95) |
+|---|---:|---:|
+| DLAA | 1.60 (1.83) ms | 2.21 (2.78) ms |
+| Quality | 1.54 (1.87) ms | 2.03 (2.57) ms |
+| Balanced | 1.53 (1.84) ms | 2.00 (2.54) ms |
+| Performance | 1.51 (1.75) ms | 1.96 (2.32) ms |
+| DLAA, one frame every 16 ms | 2.20 (2.71) ms | 3.07 (3.73) ms |
 
 ## Address space
 
