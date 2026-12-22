@@ -2,10 +2,12 @@
 // created the ways the game and the driver create them. Exits 1 when a check fails.
 
 #include <windows.h>
+#include <wincrypt.h>
 #include <process.h>
 #include <stdio.h>
 #include <string.h>
 #include "captions.h"
+#include "kept_save.h"
 
 #define THREADS 60
 
@@ -98,6 +100,99 @@ static int check_file(const char* path)
     return bad || !lines;
 }
 
+#define GAME_DIR "build\\test\\game_saves"
+#define KEPT_DIR "build\\test\\kept_saves"
+
+// A file in the form of the game's checkpoints: MD5 of the rest, start mark, content, end mark.
+static void write_save(const char* path, char fill, int good)
+{
+    BYTE data[5000];
+    DWORD n = 16, wrote;
+    HCRYPTPROV prov;
+    HCRYPTHASH hash;
+    HANDLE f;
+    memset(data, fill, sizeof data);
+    memcpy(data + 16, "\xDB\x60\x48\xC2", 4);
+    memcpy(data + sizeof data - 4, "\xB2\x81\x25\xC1", 4);
+    CryptAcquireContextA(&prov, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT);
+    CryptCreateHash(prov, CALG_MD5, 0, 0, &hash);
+    CryptHashData(hash, data + 16, sizeof data - 16, 0);
+    CryptGetHashParam(hash, HP_HASHVAL, data, &n, 0);
+    CryptDestroyHash(hash);
+    CryptReleaseContext(prov, 0);
+    if (!good) data[2500] ^= 1;
+    f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(f, data, sizeof data, &wrote, NULL);
+    CloseHandle(f);
+}
+
+static void empty_dir(const char* dir)
+{
+    char path[MAX_PATH];
+    WIN32_FIND_DATAA fd;
+    HANDLE f;
+    CreateDirectoryA(dir, NULL);
+    sprintf_s(path, sizeof path, "%s\\*", dir);
+    f = FindFirstFileA(path, &fd);
+    if (f == INVALID_HANDLE_VALUE) return;
+    do {
+        sprintf_s(path, sizeof path, "%s\\%s", dir, fd.cFileName);
+        DeleteFileA(path);
+    } while (FindNextFileA(f, &fd));
+    FindClose(f);
+}
+
+static int kept_is(int slot, const char* want)
+{
+    char file[KEPT_NAME_MAX] = "", path[MAX_PATH];
+    if (kept_find(KEPT_DIR, slot, file) != 1 || strcmp(file, want)) return 0;
+    sprintf_s(path, sizeof path, KEPT_DIR "\\%s", file);
+    return kept_check(path);
+}
+
+static void test_kept(void)
+{
+    static const char ours[] = "BW_Vending-0_12_22_2026_0_58_35_166.sav";
+    static const char autosave[] = "BW_Vending-0_12_22_2026_1_4_6_167.sav";
+    static const char next[] = "BW_PostAmbush-0_12_31_2026_23_59_59_168.sav";
+    static const char newer[] = "BW-0_1_1_2027_0_0_0_9.sav";
+    static const char dlc[] = "DLCB_Start-2_12_22_2026_2_0_0_170.sav";
+    char file[KEPT_NAME_MAX];
+    HANDLE f;
+
+    check("kept: slot from the name", kept_slot(ours) == 0 && kept_slot(dlc) == 2);
+    check("kept: other names are refused", kept_slot("BW-0_12_21_2026_1_39_15_156.bkm") < 0 && kept_slot("a.sav") < 0 &&
+          kept_slot("BW-0_12_22_2026_1_4_6.sav") < 0 && kept_slot("..\\BW-0_12_22_2026_1_4_6_1.sav") < 0 && kept_slot("BW-0_12_22_2026_1_4_6_1.sav.x") < 0);
+    empty_dir(GAME_DIR);
+    empty_dir(KEPT_DIR);
+    check("kept: nothing yet", kept_find(KEPT_DIR, 0, file) == 0 && kept_find(KEPT_DIR "\\none", 0, file) == 0);
+
+    write_save(GAME_DIR "\\BW_Vending-0_12_22_2026_0_58_35_166.sav", 'a', 1);
+    write_save(GAME_DIR "\\BW_Vending-0_12_22_2026_1_4_6_167.sav", 'b', 1);
+    check("kept: our file, not the autosave after it", !kept_store(GAME_DIR, ours, KEPT_DIR) && kept_is(0, ours));
+    DeleteFileA(GAME_DIR "\\BW_Vending-0_12_22_2026_0_58_35_166.sav");
+    check("kept: stays when the game deletes its file", kept_is(0, ours));
+    check("kept: a missing file changes nothing", kept_store(GAME_DIR, ours, KEPT_DIR) && kept_is(0, ours));
+    write_save(GAME_DIR "\\BW_PostAmbush-0_12_31_2026_23_59_59_168.sav", 'c', 0);
+    check("kept: a damaged file changes nothing", kept_store(GAME_DIR, next, KEPT_DIR) && kept_is(0, ours));
+
+    write_save(GAME_DIR "\\DLCB_Start-2_12_22_2026_2_0_0_170.sav", 'd', 1);
+    check("kept: one per slot", !kept_store(GAME_DIR, dlc, KEPT_DIR) && kept_is(2, dlc) && kept_is(0, ours) && kept_find(KEPT_DIR, 1, file) == 0);
+    write_save(GAME_DIR "\\BW_PostAmbush-0_12_31_2026_23_59_59_168.sav", 'c', 1);
+    check("kept: the next one replaces it", !kept_store(GAME_DIR, next, KEPT_DIR) && kept_is(0, next) &&
+          GetFileAttributesA(KEPT_DIR "\\BW_Vending-0_12_22_2026_0_58_35_166.sav") == INVALID_FILE_ATTRIBUTES &&
+          GetFileAttributesA(KEPT_DIR "\\new.tmp") == INVALID_FILE_ATTRIBUTES && kept_is(2, dlc));
+    f = CreateFileA(KEPT_DIR "\\BW_PostAmbush-0_12_31_2026_23_59_59_168.sav", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    write_save(GAME_DIR "\\BW-0_1_1_2027_0_0_0_9.sav", 'e', 1);
+    check("kept: newest wins when the old one cannot go", !kept_store(GAME_DIR, newer, KEPT_DIR) && kept_is(0, newer));
+    CloseHandle(f);
+    f = CreateFileA(KEPT_DIR "\\new.tmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    check("kept: a copy that cannot be written changes nothing", kept_store(GAME_DIR, autosave, KEPT_DIR) && kept_is(0, newer));
+    CloseHandle(f);
+    write_save(KEPT_DIR "\\BW-0_1_1_2027_0_0_0_9.sav", 'e', 0);
+    check("kept: damage is found, no other file is taken", kept_find(KEPT_DIR, 0, file) == 1 && !strcmp(file, newer) && !kept_is(0, newer));
+}
+
 int main(int argc, char** argv)
 {
     unsigned a, b, c, d, i;
@@ -111,6 +206,7 @@ int main(int argc, char** argv)
     check("captions: 699 characters without punctuation", captions_ok(longText, 699));
     for (i = 0; i < 699; i++) longText[i] = L'a';
     check("captions: one endless word", captions_ok(longText, 699));
+    test_kept();
     g_go = CreateEventA(NULL, TRUE, FALSE, NULL);
     a = run("without the plugin, default size", 0, 0, 64);
     if (!LoadLibraryA("build\\test\\bioshock_infinite_enginefix.asi")) { printf("cannot load the plugin\n"); return 1; }

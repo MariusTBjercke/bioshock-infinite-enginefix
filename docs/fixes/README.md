@@ -11,6 +11,6 @@ Game addresses are RVAs (the exe has ASLR).
 | [ui-images.md](ui-images.md) | Pictures from a texture pack are drawn too large | `[fixes] ui_image_size` | one loading screen and one objective picture confirmed in game 2026-12-19 |
 | [distant-flicker.md](distant-flicker.md) | Windows on distant buildings flicker | `[fixes] distant_flicker`, off by default | stops on the one building tested (2026-12-20) |
 | [voxophone-subtitles.md](voxophone-subtitles.md) | Text for Voxophones while they play | `[subtitles] voxophones` | confirmed in play 2026-12-19 |
-| [quick-save.md](quick-save.md) | Save anywhere and load from a key | `[quicksave] enabled`, off by default | save, load and restart tested in a quiet place 2026-12-19 |
+| [quick-save.md](quick-save.md) | Save anywhere and load from a key | `[quicksave] enabled`, off by default | save, load and restart tested in a quiet place 2026-12-19; the kept quick save is not run in the game yet |
 | [memory-log.md](memory-log.md) | Log the address space and who owns the large blocks | `[diagnostics] memory_log` | run in game 2026-12-19 |
 | [crash-capture.md](crash-capture.md) | Log lines and minidump on an unhandled exception | `[diagnostics] crash_dump` | filter armed in game, no crash seen yet |

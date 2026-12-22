@@ -36,7 +36,7 @@ void texture_queue_install(int limit_mb);
 void texture_queue_tick(void);                 // worker thread
 
 // quicksave.c: [quicksave]. Keys are virtual key codes. Call after the build is known.
-void quicksave_install(int save_key, int load_key, const char* plugin_dir);
+void quicksave_install(int save_key, int load_key, int keep, const char* plugin_dir);
 
 // thread_stacks.c: [fixes] thread_stacks
 void thread_stacks_install(int stack_kb, int game_stack_kb);
