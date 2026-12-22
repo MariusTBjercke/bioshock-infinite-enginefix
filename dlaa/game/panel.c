@@ -61,7 +61,10 @@ static void change(int by)
     int i;
     if (g_row == ROW_DLAA) set_on(!roundtrip_look().on);
     if (g_row == ROW_MODE) {
-        roundtrip_set_mode((g_cfg.mode + by + MODES) % MODES);
+        // From Performance on the left to DLAA on the right, and no further: right is always better.
+        i = g_cfg.mode - by;
+        if (i < 0 || i >= MODES) return;
+        roundtrip_set_mode(i);
         ini_write("dlaa", "mode", roundtrip_mode_name(g_cfg.mode));
     }
     if (g_row == ROW_SHARP) {

@@ -519,8 +519,9 @@ static SIZE_T memory_used(void)
 // The menu's mode line, again and again.
 static int small_modes(void)
 {
-    static const struct { const char* name; int w, h; } k_modes[] = { { "Quality", 512, 288 }, { "Balanced", 448, 252 }, { "Performance", 384, 216 }, { "DLAA", 768, 432 } };
-    enum { W = 768, H = 432, ROUNDS = 5 };
+    static const struct { const char* name; int w, h; } k_modes[] = { { "Quality", 512, 288 }, { "Balanced", 448, 252 }, { "Performance", 384, 216 },
+        { "Balanced", 448, 252 }, { "Quality", 512, 288 }, { "DLAA", 768, 432 } };   // to the left, and back to the right
+    enum { W = 768, H = 432, ROUNDS = 4, STEPS = 6 };
     scene s;
     eye e = look_from(500, 100, 0, 0.4, 0.1, 82, W, H);
     char text[16];
@@ -540,8 +541,12 @@ static int small_modes(void)
     check("and nothing is hooked for textures", *game_slot_at(0x168) == game_at(0x651CA0) && !log_has("hook: set texture"));
     press(VK_ADD); small_frame(&s, next_shot(e));
     press(VK_NUMPAD2); small_frame(&s, next_shot(e));
-    for (r = 0; r < ROUNDS; r++) for (m = 0; m < 4; m++) {
-        press(VK_NUMPAD6);
+    press(VK_NUMPAD6);
+    bad = 0;
+    for (i = 0; i < 6; i++) { small_frame(&s, next_shot(e)); bad += !cam.sent; }
+    check("nothing is to the right of DLAA", !bad && !log_has("dlaa: Quality") && !log_has("dlaa: Performance"));
+    for (r = 0; r < ROUNDS; r++) for (m = 0; m < STEPS; m++) {
+        press(m < 3 ? VK_NUMPAD4 : VK_NUMPAD6);
         bad += small_frame(&s, next_shot(e)) != hud;
         ini_text("mode", text);
         bad += strcmp(text, k_modes[m].name) != 0;
@@ -553,7 +558,7 @@ static int small_modes(void)
             bad += !near_to(sm.bias_scene, 0.25 + log((double)k_modes[m].w / W) / log(2.0));
         }
         CloseHandle(open_helper());
-        if (m < 3) continue;
+        if (m < STEPS - 1) continue;
         for (i = 0; i < 12; i++) small_frame(&s, next_shot(e));   // the textures for the stretch are let go
         ID3D11DeviceContext_Flush(s.ctx);
         if (r == 1) { dev_refs = refs(s.dev); ctx_refs = refs(s.ctx); memory = memory_used(); GetProcessHandleCount(GetCurrentProcess(), &handles); }
@@ -562,8 +567,8 @@ static int small_modes(void)
         DWORD handles_now;
         double grown = ((double)memory_used() - (double)memory) / (1 << 20);
         GetProcessHandleCount(GetCurrentProcess(), &handles_now);
-        printf("        %d changes; references on the device %lu and %lu, handles %lu and %lu, memory %+.1f MB\n", ROUNDS * 4, dev_refs, refs(s.dev), handles, handles_now, grown);
-        check("all four modes in turn, saved in the ini, every frame whole", !bad && all_whole());
+        printf("        %d changes; references on the device %lu and %lu, handles %lu and %lu, memory %+.1f MB\n", ROUNDS * STEPS, dev_refs, refs(s.dev), handles, handles_now, grown);
+        check("all four modes, left and right, saved in the ini, every frame whole", !bad && all_whole());
         check("Auto takes the model for the mode", log_has("dlaa: DLAA with model K (auto)") && log_has("dlaa: Quality with model K (auto)") &&
               log_has("dlaa: Balanced with model K (auto)") && log_has("dlaa: Performance with model M (auto)"));
         check("changing does not leak references, handles or memory", refs(s.dev) <= dev_refs && refs(s.ctx) == ctx_refs && handles_now <= handles + 8 && grown < 8);

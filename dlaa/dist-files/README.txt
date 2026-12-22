@@ -24,7 +24,7 @@ Install:
 4. Press + on the number pad, and switch DLAA on with the right arrow key.
 
 The menu (+): arrow keys, or 8 2 4 6 on the number pad. Everything is saved.
-- Mode: DLAA, Quality, Balanced or Performance.
+- Mode: Performance, Balanced, Quality or DLAA, from fastest to best.
 - Sharpness: off, or 10% to 100%.
 - Small lamps: DLSS dims small, bright lamps. Lower numbers keep more light.
 - DLSS model: Auto takes the one NVIDIA recommends. L and M cost more than K.

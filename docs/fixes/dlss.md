@@ -9,5 +9,8 @@ A plugin of its own, `bioshock_infinite_dlaa.asi`. Off by default: `[roundtrip] 
   checked first. Nothing in `d3d11.dll` or `dxgi.dll` is touched.
 - **How it works, settings, tests:** [dlaa/README.md](../../dlaa/README.md).
 - **Verified:** in the game on 2026-12-22, RTX 5070 Ti, driver 621.40, 3840x2160, all four modes, with and without
-  Advanced Configurator. The sharpness setting only in the test program so far.
+  Advanced Configurator. The weapon's own motion too: about 310,000 pixels a frame got it in Quality, and the owner saw the
+  blur on it go away. The second version of the sharpness only in the test program so far.
+- **Known limit:** things that move without bones (doors, gondolas, buildings that float up and down) have the camera's motion
+  only, so signs on them can shimmer.
   Numbers: [dlaa-game-2026-12-22.md](../validation/dlaa-game-2026-12-22.md).
