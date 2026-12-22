@@ -17,8 +17,9 @@
 // sway by a few pixels, so "it stands still on the screen" (motion.hlsl) is only for when they have no partner.
 
 #include "characters.h"
-#include "game_build.h"
+#include "gpu_timer.h"
 #include "helper_client.h"
+#include "renderer_constants.h"
 #include "roundtrip.h"
 #include "shader_store.h"
 #include <math.h>
@@ -33,12 +34,6 @@
 #define MOST 256              // characters in a frame, 3.6 KB each
 #define STREAMS 4
 #define FARTHEST 100.0f       // units in one frame
-
-// The renderer keeps six constant buffer objects for the vertex shader.
-#define RENDERER_CONSTANTS 0x3D8
-#define RENDERER_INSTANCES 0xC8
-#define CONSTANTS_SIZE 0x2C
-#define CONSTANTS_DATA 0x34
 
 typedef struct {
     // The mesh. In an older frame these are only compared, never used: the references are gone.
@@ -72,9 +67,7 @@ static UINT g_places;                          // characters there is memory for
 static ID3D11VertexShader* g_body;
 static ID3D11PixelShader *g_motion, *g_picture;
 static ID3D11Buffer* g_constants;
-#define TIMERS 4
-static struct { ID3D11Query *whole, *from, *to; int used; } g_timer[TIMERS];
-static UINT g_nextTimer;
+static gpu_timer g_timer;
 static struct { ID3D11Query* q; int used, open; } g_seen;   // counts the pixels of the weapon
 
 // ---- reading a draw -----------------------------------------------------
@@ -86,12 +79,6 @@ void characters_shader(void* vertex_shader)
 }
 
 int characters_expected(void) { return g_skin.bones; }
-
-static const float* constants_of(const char* renderer, int slot, UINT bytes)
-{
-    const char* c = (*(const char***)(renderer + RENDERER_CONSTANTS))[slot];
-    return c && *(const UINT*)(c + CONSTANTS_SIZE) >= bytes ? *(const float**)(c + CONSTANTS_DATA) : NULL;
-}
 
 // Into the scene colour, with depth: not depth alone, shadows, lights or something translucent.
 // held: it marks the weapon's pixels.
@@ -132,10 +119,10 @@ static void read_draw(const char* renderer, ID3D11DeviceContext* c, int base, UI
     float p[3];
     int i, k, held;
     g_count.other++;
-    if (*(const UINT*)(renderer + RENDERER_INSTANCES) > 1 || !triangles) return;
-    globals = constants_of(renderer, 0, max(g_skin.origin, g_skin.extension) + 16);
-    view = constants_of(renderer, 1, 64);
-    bones = constants_of(renderer, 3, sizeof o->bones);
+    if (renderer_instances(renderer) > 1 || !triangles) return;
+    globals = renderer_constants(renderer, 0, max(g_skin.origin, g_skin.extension) + 16, NULL);
+    view = renderer_constants(renderer, 1, 64, NULL);
+    bones = renderer_constants(renderer, 3, sizeof o->bones, NULL);
     // The view's matrix says that this is the picture, and also that this memory is what we think.
     if (!globals || !view || !bones || !camera_is_bound(view) || !is_base_pass(c, &held)) return;
     ID3D11DeviceContext_IAGetPrimitiveTopology(c, &topology);
@@ -227,15 +214,9 @@ static const character* partner(int i)
 int characters_open(ID3D11Device* device)
 {
     D3D11_BUFFER_DESC b = { sizeof(constants), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
-    D3D11_QUERY_DESC whole = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }, point = { D3D11_QUERY_TIMESTAMP, 0 };
     D3D11_QUERY_DESC pixels = { D3D11_QUERY_OCCLUSION, 0 };
-    int i;
     ID3D11Device_CreateQuery(device, &pixels, &g_seen.q);
-    for (i = 0; i < TIMERS; i++) {   // without them it only cannot tell the time
-        ID3D11Device_CreateQuery(device, &whole, &g_timer[i].whole);
-        ID3D11Device_CreateQuery(device, &point, &g_timer[i].from);
-        ID3D11Device_CreateQuery(device, &point, &g_timer[i].to);
-    }
+    gpu_timer_open(&g_timer, device);
     return SUCCEEDED(ID3D11Device_CreateVertexShader(device, k_characters_body, sizeof k_characters_body, NULL, &g_body)) &&
            SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_characters_motion, sizeof k_characters_motion, NULL, &g_motion)) &&
            SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_characters_picture, sizeof k_characters_picture, NULL, &g_picture)) &&
@@ -244,38 +225,9 @@ int characters_open(ID3D11Device* device)
 
 void characters_close(void)
 {
-    int i;
     DROP(g_seen.q); g_seen.used = g_seen.open = 0;
     DROP(g_body); DROP(g_motion); DROP(g_picture); DROP(g_constants);
-    for (i = 0; i < TIMERS; i++) { DROP(g_timer[i].whole); DROP(g_timer[i].from); DROP(g_timer[i].to); g_timer[i].used = 0; }
-}
-
-// Starts a time measurement when one is free, and reads the one that is free by now.
-static int timer_start(ID3D11DeviceContext* c)
-{
-    int i = (int)(g_nextTimer % TIMERS);
-    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT whole;
-    UINT64 from, to;
-    if (!g_timer[i].whole || !g_timer[i].from || !g_timer[i].to) return -1;
-    if (g_timer[i].used) {
-        if (ID3D11DeviceContext_GetData(c, (ID3D11Asynchronous*)g_timer[i].whole, &whole, sizeof whole, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
-            ID3D11DeviceContext_GetData(c, (ID3D11Asynchronous*)g_timer[i].from, &from, sizeof from, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
-            ID3D11DeviceContext_GetData(c, (ID3D11Asynchronous*)g_timer[i].to, &to, sizeof to, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) return -1;
-        if (!whole.Disjoint && whole.Frequency && to >= from) { g_count.gpu_ms += (double)(to - from) * 1000 / (double)whole.Frequency; g_count.gpu_frames++; }
-        g_timer[i].used = 0;
-    }
-    g_nextTimer++;
-    ID3D11DeviceContext_Begin(c, (ID3D11Asynchronous*)g_timer[i].whole);
-    ID3D11DeviceContext_End(c, (ID3D11Asynchronous*)g_timer[i].from);
-    return i;
-}
-
-static void timer_stop(ID3D11DeviceContext* c, int i)
-{
-    if (i < 0) return;
-    ID3D11DeviceContext_End(c, (ID3D11Asynchronous*)g_timer[i].to);
-    ID3D11DeviceContext_End(c, (ID3D11Asynchronous*)g_timer[i].whole);
-    g_timer[i].used = 1;
+    gpu_timer_close(&g_timer);
 }
 
 static void count_held(ID3D11DeviceContext* c, int held)
@@ -337,10 +289,10 @@ void characters_draw(ID3D11DeviceContext* c, const camera* now, const camera* be
     double t = now_ms();
     int timer;
     if (!g_cfg.characters || g_off || !g_constants || !g_now->n || !g_old->n) return;
-    timer = timer_start(c);
+    timer = gpu_timer_start(&g_timer, c, &g_count.gpu_ms, &g_count.gpu_frames);
     __try { draw_all(c, now, before, stencil, picture); }
     __except (EXCEPTION_EXECUTE_HANDLER) { give_up("drawing one"); }
-    timer_stop(c, timer);
+    gpu_timer_stop(&g_timer, c, timer);
     g_count.cpu_ms += now_ms() - t;
 }
 
@@ -389,19 +341,7 @@ void characters_counted(characters_count* out)
 
 int characters_install(void)
 {
-    // The renderer gives its constants to Direct3D: the list of buffers, and size and memory of one.
-    static const struct { UINT place; unsigned char code[8]; } k[] = {
-        { 0x6438E0, { 0x8B, 0x86, 0xD8, 0x03, 0x00, 0x00, 0x8B, 0x1C } },
-        { 0x643859, { 0x8B, 0x4E, 0x2C, 0x8B, 0x56, 0x44, 0xD1, 0xE9 } },
-        { 0x643894, { 0x51, 0xFF, 0x76, 0x34, 0x8B, 0x3A, 0x6A, 0x00 } },
-        { 0x64727C, { 0x8B, 0x95, 0xC8, 0x00, 0x00, 0x00, 0x8B, 0x08 } },
-    };
-    int i;
-    for (i = 0; i < 4; i++)
-        if (memcmp((const void*)(g_base + k[i].place), k[i].code, 8)) {
-            logf_("characters: the code at RVA 0x%X is not the known one - off, they get the camera's motion", k[i].place);
-            return 0;
-        }
+    if (!renderer_constants_known("characters")) return 0;
     logf_("characters: on, their bones are read from the renderer");
     return 1;
 }

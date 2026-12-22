@@ -105,6 +105,7 @@ static void read_dlaa(void)
     g_cfg.jitter = !bypass && !looks && !ini_int("dlaa", "no_jitter", 0, 0, 1);
     g_cfg.motion = !ini_int("dlaa", "no_motion", 0, 0, 1);
     g_cfg.characters = g_cfg.camera && g_cfg.motion && ini_int("dlaa", "characters", 1, 0, 1);
+    g_cfg.things = g_cfg.camera && g_cfg.motion && ini_int("dlaa", "things", 1, 0, 1);
 }
 
 static int host_is_game(void)

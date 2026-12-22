@@ -1,4 +1,5 @@
-// Is this vertex shader one of the game's for characters, and where are the constants of the mesh?
+// Is this vertex shader one of the game's for characters, and where are the constants of the mesh? Or is it
+// one for rigid things?
 // All 31 in the traces are alike in what counts here.
 #include "shader_store.h"
 #include <string.h>
@@ -74,12 +75,24 @@ static int variable_at(part r, int slot, const char* name)
     return -1;
 }
 
+// Nothing but constants, in the slots 0 and 1: then the draw can be repeated with these two.
+static int only_two_slots(part r)
+{
+    UINT i, count = rd32(r.d + 8), at = rd32(r.d + 12);
+    if (!count || count > 2) return 0;
+    for (i = 0; i < count; i++) {
+        if (at > r.n || (i + 1) * 32 > r.n - at || rd32(r.d + at + i * 32 + 4) || rd32(r.d + at + i * 32 + 20) > 1) return 0;
+    }
+    return 1;
+}
+
 void skin_shader_read(const void* code, UINT size, shader_skin* out)
 {
     part in = find((const unsigned char*)code, size, "ISGN", "ISGN");
     part r = find((const unsigned char*)code, size, "RDEF", "RDEF");
     int origin, extension;
     memset(out, 0, sizeof *out);
+    if (r.d && r.n >= 28) out->rigid = only_two_slots(r) && !variable_at(r, 0, "LocalToWorld") && !variable_at(r, 1, "ViewProjectionMatrix");
     if (!in.d || !r.d || r.n < 28 || !input_at(in, "BLENDINDICES", 1, 3)) return;
     if (!input_at(in, "POSITION", 3, 0) || !input_at(in, "BLENDWEIGHT", 3, 4)) return;
     origin = variable_at(r, 0, "MeshOrigin");

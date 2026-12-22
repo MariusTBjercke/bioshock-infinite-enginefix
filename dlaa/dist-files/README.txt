@@ -33,7 +33,7 @@ changed in bioshock_infinite_dlaa.ini. No number pad: set menu_key=0x24 there fo
 Home key.
 
 Known limits:
-- Doors, gondolas, airships, leaves and water may smear a little when they move.
+- Leaves and water may smear a little when they move.
 - With bloom turned off completely, DLSS may not start.
 - If something looks wrong, press * to compare, and look at
   bioshock_infinite_dlaa.log.

@@ -10,6 +10,7 @@
 #include "insert_point.h"
 #include "camera.h"
 #include "characters.h"
+#include "things.h"
 #include "game_build.h"
 #include "roundtrip.h"
 #include "shader_store.h"
@@ -189,7 +190,11 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
     }
     g_next = shader;
     // The vertex shader is at + 0x38.
-    if (g_cfg.characters) characters_shader(state && !g_done && roundtrip_wanted() && camera_seen() ? *(void**)(state - 8 + 0x38) : NULL);
+    if (g_cfg.characters || g_cfg.things) {
+        void* vertex = state && !g_done && roundtrip_wanted() && camera_seen() ? *(void**)(state - 8 + 0x38) : NULL;
+        if (g_cfg.characters) characters_shader(vertex);
+        if (g_cfg.things) things_shader(vertex);
+    }
     o_set_state(r, edx, state);
 }
 
@@ -200,6 +205,7 @@ static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, v
     if (g_next) before_draw(r, "DrawIndexedPrimitive");
     o_draw(r, edx, a, b, c, d, e, f, g, h, i);
     if (characters_expected() && !b) characters_drawn(r, r->context, (int)c, (UINT)f, (UINT)g);
+    if (things_expected() && !b) things_drawn(r, r->context, a, (int)c, (UINT)f, (UINT)g);
 }
 
 static void __fastcall draw_up(renderer* r, void* edx, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h)

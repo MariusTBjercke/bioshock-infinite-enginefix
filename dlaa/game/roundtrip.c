@@ -18,6 +18,7 @@
 #include "roundtrip.h"
 #include "camera.h"
 #include "characters.h"
+#include "things.h"
 #include "helper_client.h"
 #include "motion_pass.h"
 #include "picture_compare.h"
@@ -114,6 +115,7 @@ static void forget(const char* why)
     if (g_beforeAt && told < 30) { told++; logf_("roundtrip: history dropped: %s", why); }
     g_beforeAt = 0;
     characters_forget();
+    things_forget();
 }
 
 // With the lock held.
@@ -206,6 +208,7 @@ static const char* configure(session* s)
     // The helper has its own handles now.
     for (i = 0; i < DSF_DLSS5_SLOT_COUNT; i++) if (c.textures[i]) CloseHandle((HANDLE)(uintptr_t)c.textures[i]);
     if (made && g_cfg.characters && !characters_open(s->device)) roundtrip_note("the shaders for characters cannot be made, they get the camera's motion");
+    if (made && g_cfg.things && !things_open(s->device)) { things_close(); roundtrip_note("the shaders for moving things cannot be made, they get the camera's motion"); }
     if (!made) return "the shared textures or shaders cannot be made";
     if (why) return why;
     if (a.status != DSF_DLSS5_OK) {
@@ -282,6 +285,7 @@ static void close_session(session* s)
     g_helperPid = 0;
     motion_close(&s->pass);
     characters_close();
+    things_close();
     DROP(s->motion);
     DROP(s->result);
     for (i = 0; i < DSF_DLSS5_SLOT_COUNT; i++) DROP(s->slot[i]);
@@ -319,6 +323,14 @@ static void summary(void)
     if (t.wait.frames && g_cfg.camera)
         logf_("roundtrip: history dropped %u times, %u frames without a known camera, %u without the weapon's stencil", t.resets, t.lost, t.no_stencil);
     if (t.stretched && !g_cfg.small_scene) logf_("small scene: %u frames were only stretched, without DLSS", t.stretched);
+    if (g_cfg.things) {
+        things_count n;
+        things_counted(&n);
+        if (n.frames && n.seen)
+            logf_("things: %.0f rigid ones a frame, %.1f moved, %.1f with motion of their own on %.0f pixels (%u unclear, %u too many in all); "
+                  "%.2f ms of the game's thread and %.2f ms of the card a frame, %u KB", (double)n.seen / n.frames, (double)n.moved / n.frames, (double)n.drawn / n.frames,
+                  n.pixels / max(n.pixel_frames, 1), n.unclear, n.full, n.cpu_ms / n.frames, n.gpu_ms / max(n.gpu_frames, 1), n.kb);
+    }
     if (g_cfg.characters) {
         characters_count n;
         characters_counted(&n);
@@ -561,6 +573,7 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
         g_before = *now;
         g_beforeAt = GetTickCount64();
         characters_keep();
+        things_keep();
         if (g_on) camera_jitter(1);
         if (dlaa_trace_state() == 2)
             logf_("trace: this frame has jitter %.4f, %.4f and %s", f.jitter[0], f.jitter[1],
@@ -831,6 +844,7 @@ void roundtrip_frame_end(void)
     if (!g_cameBack) camera_jitter(0);
     g_cameBack = 0;
     characters_frame_end();
+    things_frame_end();
     if (camera_small(&width, &height, jitter)) roundtrip_small_off("the scene did not come by the insert point");
     if (!g_planned) camera_scene(0, 0);
     // One or two small views may be on their way when this stops, so the hooks stay awake for some frames.

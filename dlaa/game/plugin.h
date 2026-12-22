@@ -26,6 +26,7 @@ typedef struct {
     int runtime;         // the helper runs DLSS; otherwise it copies
     int jitter, motion;  // 0: left out, to find faults
     int characters;      // motion of their own for animated characters
+    int things;          // and for rigid things that move
     int show_motion;     // the motion vectors instead of the picture
     float fixed_jitter[2];   // pixels, instead of the usual jitter
     int small_scene;     // the scene is drawn small and stretched, without DLSS

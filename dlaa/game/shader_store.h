@@ -5,8 +5,11 @@
 #include "plugin.h"
 #include <d3d11.h>
 
-// What characters.c has to know of a vertex shader for characters (skin_shader.c).
-typedef struct { USHORT bones, origin, extension; } shader_skin;   // bones 0: it is not one; offsets in slot 0
+// What characters.c and things.c have to know of a vertex shader (skin_shader.c).
+typedef struct {
+    USHORT bones, origin, extension;   // bones 0: it is none for characters; offsets in slot 0
+    USHORT rigid;                      // places a rigid thing: LocalToWorld is the start of slot 0, the view of slot 1
+} shader_skin;
 
 typedef struct {
     uint64_t hash;       // FNV-1a 64 of the bytecode, the same in every session

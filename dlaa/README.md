@@ -143,6 +143,11 @@ ScreenPercentage at 100.
    counts only when its depth is the one in the finished picture, so the order of the game's passes does not matter.
    The same character is the nearest one with the same mesh buffers and index range, at most 100 units away and clearly
    nearer than the next. New, unclear, instanced, unknown shader or any error: the camera's motion.
+   **Rigid things that move** (`game/things.c`, `things=1`): floating buildings and their signs, doors, gondolas. After
+   each draw of a rigid thing only its matrix is compared with the one of the last picture. The few that moved are drawn
+   again at the insert point, with the game's own shader and constants, into a stencil where their depth is the finished
+   one. One pass over the screen then gives those pixels the motion of their thing. At most 200 units and 30 degrees in
+   a frame; unclear ones keep the camera's motion.
 5. **The history is dropped** for the first picture, after a pause of 0.3 s, on the game's own camera cut flag, on another
    view, and on a jump of 1500 units, 60 degrees, or 15 degrees in the field of view. The log says why, 30 times at most.
 6. **Exposure.** DLSS dims small, very bright lamps, and bloom then gets less light from them. `exposure` (default 0.1)
@@ -181,9 +186,8 @@ not on their own, and under terms: credit with NVIDIA's marks, terms at least as
 commercial release. The helper contains NVIDIA's loader library, so the terms are for the helper too, also when the DLL
 is downloaded by the player. The helper's base, dsf-enhanced, is MIT and must be credited.
 
-**Not solved:** rigid things that move (doors, lifts, gondolas, props in a hand), leaves and water have only the
-camera's motion, so they may smear. So do the shadows of characters, and what is seen through something translucent.
-What rigid things need: [docs/dlaa-frame.md](../docs/dlaa-frame.md), section 8. Advanced
+**Not solved:** leaves and water have only the camera's motion, so they may smear. So do the shadows of characters and
+moving things, things that turn more than 30 degrees in a frame, and what is seen through something translucent. Advanced
 Configurator's ambient occlusion does not know the jitter and may shimmer. How the shadow cascades are fitted with
 jitter has not been seen.
 

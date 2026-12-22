@@ -118,7 +118,8 @@ static void __fastcall game_draw(game_renderer* r, void* edx, UINT a, UINT b, UI
     g_drawArguments = a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 + h * 10000000 + i * 100000000;
     game_commit(r);
     if (g_atDraw) g_atDraw();
-    if (g && !b) ID3D11DeviceContext_DrawIndexed(r->context, g * 3, f, (int)c);
+    if (g && !b && r->instances > 1) ID3D11DeviceContext_DrawIndexedInstanced(r->context, g * 3, r->instances, f, (int)c, 0);
+    else if (g && !b) ID3D11DeviceContext_DrawIndexed(r->context, g * 3, f, (int)c);
     else ID3D11DeviceContext_Draw(r->context, 3, 0);
 }
 static void __fastcall game_draw_up(game_renderer* r, void* edx, UINT a, UINT b, UINT c, UINT d, UINT e, UINT f, UINT g, UINT h)

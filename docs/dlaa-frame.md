@@ -305,6 +305,12 @@ only when its depth is the finished one, within a tenth of a pixel of slope plus
   each block of 6 by 6 pixels 0.021. With the same choice among wrong motions (reversed or turned by a quarter) 0.040 to 0.067. The
   meshes are not in the trace, so which bone moves which pixel, and the plugin's own vectors, could not be compared.
 
+**Rigid things that move are built** (`dlaa/game/things.c`), in another way than below: whether one moved is seen from its
+matrix alone, and only the moved ones are noted and drawn again, with the game's own shader and constants, into a
+stencil. So vertex formats, groups of instances and wind need no code. With the plugin's limits the traces have 39 and
+32 moved draws in A and D (floating buildings and a few props), 9 in B and none in the scenes that stand still.
+All instanced draws have a `LocalToWorld` for the whole group. The text below is how it looked before.
+
 **Rigid things that move** need the same with `LocalToWorld` alone, but: all 85 to 350 base pass draws have to be
 recorded to find the few that moved, their vertex layouts and position formats vary, some are instanced, and identical ones
 are common. Capture a door, a lift and a gondola first.

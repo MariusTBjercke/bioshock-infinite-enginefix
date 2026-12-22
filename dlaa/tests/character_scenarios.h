@@ -14,11 +14,20 @@ static const char k_skin[] =
     "  p.xyz = float3(dot(p, row(v.i, v.w, 0)), dot(p, row(v.i, v.w, 1)), dot(p, row(v.i, v.w, 2))) + SHIFT;\n"
     "  float4 q = LocalToWorld[0]*p.x + LocalToWorld[1]*p.y + LocalToWorld[2]*p.z + LocalToWorld[3];\n"
     "  return ViewProjectionMatrix[0]*q.x + ViewProjectionMatrix[1]*q.y + ViewProjectionMatrix[2]*q.z + ViewProjectionMatrix[3]*q.w; }\n";
+// A rigid thing. Other[0] stands for what else the game's shaders do with constants, like wind.
+static const char k_rigid[] =
+    "cbuffer Globals : register(b0) { float4 LocalToWorld[4]; float4 Other[3]; float3 MeshOrigin; float3 MeshExtension; };\n"
+    "cbuffer VSOffsetConstants : register(b1) { float4 ViewProjectionMatrix[4]; };\n"
+    "float4 main(float4 v : POSITION, float4 group : TEXCOORD4) : SV_Position {\n"
+    "  float3 p = v.xyz * MeshExtension + MeshOrigin + group.xyz + Other[0].xyz;\n"
+    "  float4 q = LocalToWorld[0]*p.x + LocalToWorld[1]*p.y + LocalToWorld[2]*p.z + LocalToWorld[3];\n"
+    "  return ViewProjectionMatrix[0]*q.x + ViewProjectionMatrix[1]*q.y + ViewProjectionMatrix[2]*q.z + ViewProjectionMatrix[3]*q.w; }\n";
+static const float k_wind[3] = { 2, 6, -3 }, k_group[3][4] = { { 0 }, { 80, 10, 0, 0 }, { -80, 0, 20, 0 } };
 static const char k_z[] = "float main(float4 p : SV_Position) : SV_Target { return p.z; }";
 
 // ---- two meshes in the same buffers -------------------------------------
 
-enum { SEGMENTS = 8, MESH_VERTICES = (SEGMENTS + 1) * 2, MESH_TRIANGLES = SEGMENTS * 2, ACTORS = 8, POSES = 16 };
+enum { SEGMENTS = 8, MESH_VERTICES = (SEGMENTS + 1) * 2, MESH_TRIANGLES = SEGMENTS * 2, ACTORS = 300, POSES = 16 };
 static const float k_origin[3] = { 3, 40, -2 }, k_extension[3] = { 30, 45, 20 };
 typedef struct { short p[4]; } place;
 typedef struct { signed char tangent[4], normal[4]; unsigned char bone[4], weight[4]; } skin;
@@ -26,12 +35,12 @@ static place g_places[2 * MESH_VERTICES];
 static skin g_skins[2 * MESH_VERTICES];
 static unsigned short g_indices[2 * MESH_TRIANGLES * 3];
 
-enum { KNOWN, SHIFTED, UNKNOWN, KINDS };         // shader: the game's, one that moves the vertices further, another one
+enum { KNOWN, SHIFTED, UNKNOWN, THING, KINDS };  // shader: the game's, one that moves the vertices further, another one; without bones
 typedef struct { int on, mesh, kind, own, instances, held; double at[3], yaw, bend; } actor;   // own: gets a motion of its own; held: the weapon
 typedef struct { actor a[ACTORS]; float local[ACTORS][16], bones[ACTORS][840]; } pose;
 
 static struct {
-    ID3D11Buffer *place, *skin, *index;
+    ID3D11Buffer *place, *skin, *index, *group;
     game_state state[KINDS];
     ID3D11PixelShader* z;
     ID3D11BlendState* nearest;
@@ -112,6 +121,7 @@ static void draw_actor(const pose* o, int i)
 {
     const actor* a = &o->a[i];
     memcpy(g_globals, o->local[i], 64);
+    memcpy(g_globals + 16, k_wind, 12);
     memcpy(g_globals + 28, k_origin, 12);
     memcpy(g_globals + 32, k_extension, 12);
     g_constants[0].dirty = 1;
@@ -130,14 +140,14 @@ static void draw_actors(scene* s)
 {
     ID3D11DeviceContext* c = s->ctx;
     static const float one[4] = { 1, 1, 1, 1 };
-    ID3D11Buffer *streams[2], *none[2] = { NULL, NULL };
-    UINT strides[2] = { sizeof(place), sizeof(skin) }, offsets[2] = { 0, 0 };
+    ID3D11Buffer *streams[3], *none[3] = { NULL, NULL, NULL };
+    UINT strides[3] = { sizeof(place), sizeof(skin), sizeof k_group[0] }, offsets[3] = { 0, 0, 0 };
     const pose* o = pose_of(cam.now);
     float other[16] = { 0 };
     int i;
     draw_camera(s);
-    streams[0] = act.place; streams[1] = act.skin;
-    ID3D11DeviceContext_IASetVertexBuffers(c, 0, 2, streams, strides, offsets);
+    streams[0] = act.place; streams[1] = act.skin; streams[2] = act.group;
+    ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, streams, strides, offsets);
     ID3D11DeviceContext_IASetIndexBuffer(c, act.index, DXGI_FORMAT_R16_UINT, 0);
     viewport(c, cam.now->w, cam.now->h, 1);
     ID3D11DeviceContext_RSSetState(c, act.both_sides);
@@ -174,20 +184,20 @@ static void draw_actors(scene* s)
         ID3D11DeviceContext_IASetInputLayout(c, t->layout);
         ID3D11DeviceContext_VSSetShader(c, t->vs, NULL, 0);
         ID3D11DeviceContext_PSSetShader(c, act.z, NULL, 0);
-        ID3D11DeviceContext_DrawIndexed(c, MESH_TRIANGLES * 3, (UINT)(o->a[i].mesh * MESH_TRIANGLES * 3), o->a[i].mesh * MESH_VERTICES);
+        ID3D11DeviceContext_DrawIndexedInstanced(c, MESH_TRIANGLES * 3, (UINT)max(1, o->a[i].instances), (UINT)(o->a[i].mesh * MESH_TRIANGLES * 3), o->a[i].mesh * MESH_VERTICES, 0);
     }
     ID3D11DeviceContext_OMSetBlendState(c, NULL, one, ~0u);
     ID3D11DeviceContext_RSSetState(c, NULL);
     // Afterwards the memory holds something else, and other buffers are bound.
     memset(g_globals, 0x5A, sizeof g_globals);
     memset(g_bones, 0x5A, sizeof g_bones);
-    ID3D11DeviceContext_IASetVertexBuffers(c, 0, 2, none, strides, offsets);
+    ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, none, strides, offsets);
     ID3D11DeviceContext_IASetVertexBuffers(c, 0, 1, &s->vb, strides, offsets);
 }
 
 // ---- the true motion ----------------------------------------------------
 
-static void skinned(const pose* o, int i, int v, double* rel)
+static void skinned(const pose* o, int i, int v, int group, double* rel)
 {
     const actor* a = &o->a[i];
     const place* g = &g_places[a->mesh * MESH_VERTICES + v];
@@ -196,7 +206,8 @@ static void skinned(const pose* o, int i, int v, double* rel)
     int r, k, n;
     for (k = 0; k < 3; k++) p[k] = max(-1, g->p[k] / 32767.0) * k_extension[k] + k_origin[k];
     p[3] = 1;
-    for (r = 0; r < 3; r++) for (q[r] = a->kind == SHIFTED ? 6 : 0, n = 0; n < 4; n++) for (k = 0; k < 4; k++)
+    if (a->kind == THING) for (k = 0; k < 3; k++) q[k] = p[k] + k_wind[k] + k_group[group][k];
+    else for (r = 0; r < 3; r++) for (q[r] = a->kind == SHIFTED ? 6 : 0, n = 0; n < 4; n++) for (k = 0; k < 4; k++)
         q[r] += s->weight[n] / 255.0 * o->bones[i][(s->bone[n] * 3 + r) * 4 + k] * p[k];
     for (k = 0; k < 3; k++) rel[k] = q[0] * o->local[i][k] + q[1] * o->local[i][4 + k] + q[2] * o->local[i][8 + k] + o->local[i][12 + k];
     rel[3] = 1;
@@ -206,7 +217,7 @@ static void find_truth(void)
 {
     const pose *o = pose_of(cam.now), *b = cam.before ? pose_of(cam.before) : NULL;
     matrix to = times(turn_of(&cam.now->e), projection_of(&cam.now->e)), then = to;
-    int i, t, k, x, y, n;
+    int i, t, k, x, y, n, u;
     double shift[3] = { 0, 0, 0 };
     if (cam.before) {
         then = times(turn_of(&cam.before->e), projection_of(&cam.before->e));
@@ -214,14 +225,14 @@ static void find_truth(void)
     }
     act.w = cam.now->w; act.h = cam.now->h;
     for (i = 0; i < (int)(act.w * act.h); i++) { act.pixel[i].z = cam.depth[i / act.w * g_scene->w + i % act.w]; act.pixel[i].own = -1; act.pixel[i].edge = 0; }
-    for (i = 0; i < ACTORS; i++) if (o->a[i].on) for (t = 0; t < MESH_TRIANGLES; t++) {
+    for (i = 0; i < ACTORS; i++) if (o->a[i].on) for (u = 0; u < (o->a[i].kind == THING ? max(1, o->a[i].instances) : 1); u++) for (t = 0; t < MESH_TRIANGLES; t++) {
         double clip[3][4], old[3][4], sx[3], sy[3], area, slope = 0, x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
         for (k = 0; k < 3; k++) {
             int v = g_indices[(o->a[i].mesh * MESH_TRIANGLES + t) * 3 + k];
             double rel[4];
-            skinned(o, i, v, rel);
+            skinned(o, i, v, u, rel);
             transform(rel, to, clip[k]);
-            if (o->a[i].own && b) skinned(b, i, v, rel);
+            if (o->a[i].own && b) skinned(b, i, v, u, rel);
             else for (n = 0; n < 3; n++) rel[n] += shift[n];
             transform(rel, then, old[k]);
             sx[k] = (clip[k][0] / clip[k][3] + 1) * act.w / 2; sy[k] = (1 - clip[k][1] / clip[k][3]) * act.h / 2;
@@ -285,7 +296,10 @@ static void act_open(scene* s)
         { "NORMAL", 0, DXGI_FORMAT_R8G8B8A8_SNORM, 1, 4, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "BLENDINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT, 1, 8, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "BLENDWEIGHT", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
-    static const char* const k_shift[KINDS] = { "0", "6", "0" };
+    static const D3D11_INPUT_ELEMENT_DESC k_thing[] = {
+        { "POSITION", 0, DXGI_FORMAT_R16G16B16A16_SNORM, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 4, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1 } };
+    static const char* const k_shift[KINDS] = { "0", "6", "0", "0" };
     D3D11_BLEND_DESC blend = { 0 };
     D3D11_DEPTH_STENCIL_DESC z = { 0 };
     D3D11_RASTERIZER_DESC raster = { D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE };
@@ -299,17 +313,19 @@ static void act_open(scene* s)
     act.place = buffer(s, sizeof g_places, D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE, g_places);
     act.skin = buffer(s, sizeof g_skins, D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE, g_skins);
     act.index = buffer(s, sizeof g_indices, D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, g_indices);
+    act.group = buffer(s, sizeof k_group, D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE, k_group);
     for (i = 0; i < KINDS; i++) {
         D3D_SHADER_MACRO shift[2] = { { "SHIFT", NULL }, { NULL, NULL } };
         char* p;
         void* vs;
         shift[0].Definition = k_shift[i];
         if (i == UNKNOWN) while ((p = strstr(text, "MeshOrigin")) != NULL) p[0] = 'N';
+        if (i == THING) { free(text); text = _strdup(k_rigid); }
         if (FAILED(D3DCompile(text, strlen(text), NULL, shift, NULL, "main", "vs_5_0", 0, 0, &code, NULL))) exit(1);
         vs = make_shader(0x24, CODE(code));
         act.state[i].vs = *(ID3D11VertexShader**)vs;
         act.state[i].ps = s->psScene;
-        act.state[i].layout = make_layout(k_layout, 5, vs);
+        act.state[i].layout = i == THING ? make_layout(k_thing, 2, vs) : make_layout(k_layout, 5, vs);
         ID3D10Blob_Release(code);
     }
     free(text);
@@ -345,7 +361,7 @@ static void act_close(void)
     ID3D11DeviceContext_VSSetConstantBuffers(g_renderer.context, 0, 4, none);
     for (i = 0; i < KINDS; i++) { DROP(act.state[i].vs); DROP(act.state[i].layout); }
     for (i = 0; i < 4; i++) DROP(act.buffer[i]);
-    DROP(act.place); DROP(act.skin); DROP(act.index); DROP(act.z); DROP(act.mark); DROP(act.nearest); DROP(act.both_sides); DROP(act.depth);
+    DROP(act.place); DROP(act.skin); DROP(act.index); DROP(act.group); DROP(act.z); DROP(act.mark); DROP(act.nearest); DROP(act.both_sides); DROP(act.depth);
     g_renderer.constants = NULL;
 }
 

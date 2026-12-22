@@ -33,7 +33,7 @@ and shares the picture with the game on the graphics card.
 - NVIDIA's `nvngx_dlss.dll` is not included. `install-dlss.cmd` in the `dlaa` folder asks first, then downloads it from
   NVIDIA's GitHub page and checks it.
 - Turn off other anti-aliasing (the game's own, SMAA). Works with Infinite Advanced Configurator and without it.
-- Doors, gondolas, leaves and water may smear a little when they move.
+- Leaves and water may smear a little when they move.
 
 How it works, and all the settings: [dlaa/README.md](dlaa/README.md).
 

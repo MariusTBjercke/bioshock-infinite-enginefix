@@ -3,6 +3,7 @@
 #include <d3d11.h>
 
 #define TARGETS D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT
+#define STREAMS 8               // vertex buffers
 #define VIEWPORTS D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE
 
 // Enough for draws with one constant buffer and two textures in the pixel shader. The game uses no
@@ -15,8 +16,8 @@ typedef struct {
     ID3D11DomainShader* ds;
     ID3D11GeometryShader* gs;
     ID3D11PixelShader* ps;
-    ID3D11Buffer *constants, *vs_constants, *stream[4], *indices;
-    UINT stride[4], offset[4], index_offset;
+    ID3D11Buffer *constants, *vs_constants[2], *stream[STREAMS], *indices;
+    UINT stride[STREAMS], offset[STREAMS], index_offset;
     DXGI_FORMAT index_format;
     ID3D11ShaderResourceView* view[2];
     ID3D11RenderTargetView* target[TARGETS];

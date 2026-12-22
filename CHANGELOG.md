@@ -1,5 +1,12 @@
 # Changelog
 
+## Not released
+
+**DLSS**
+
+- Rigid things that move have motion vectors of their own (`[dlaa] things`): floating buildings and their signs,
+  doors, gondolas. Not yet confirmed in the game.
+
 ## 0.1.0 (2026-12-22)
 
 First release. Tested on Steam build 26635214 (`Version.ini`: `Changelist=29795`).

@@ -1013,6 +1013,7 @@ static int circle_draw(void)
 #include "dlaa_scenarios.h"
 #include "panel_scenario.h"
 #include "character_scenarios.h"
+#include "thing_scenarios.h"
 #include "small_scenarios.h"
 #include "sharp_scenario.h"
 
@@ -1028,6 +1029,7 @@ static const struct { const char* name; int (*run)(void); } k_scenarios[] = {
     { "dlaa-motion", dlaa_motion }, { "dlaa-frames", dlaa_frames }, { "dlaa-jitter", dlaa_jitter }, { "dlaa-view", dlaa_view },
     { "dlaa-missing", dlaa_missing }, { "dlaa-refused", dlaa_refused }, { "dlaa-bytes", dlaa_bytes },
     { "dlaa-characters", dlaa_characters }, { "dlaa-weapon", dlaa_weapon }, { "dlaa-characters-off", dlaa_characters_off },
+    { "dlaa-things", dlaa_things }, { "dlaa-things-off", dlaa_things_off },
     { "dlaa-small", small_plain }, { "dlaa-quality", small_quality }, { "dlaa-quality-motion", small_motion }, { "dlaa-modes", small_modes },
     { "dlaa-characters-bytes", dlaa_characters_bytes }, { "dlaa-characters-view", dlaa_characters_view },
 };

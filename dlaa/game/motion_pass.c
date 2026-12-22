@@ -1,5 +1,6 @@
 #include "motion_pass.h"
 #include "characters.h"
+#include "things.h"
 #include "context_state.h"
 #include <string.h>
 // Made from motion.hlsl by build-game.ps1
@@ -70,6 +71,7 @@ void motion_draw(motion_pass* m, ID3D11DeviceContext* c, ID3D11RenderTargetView*
         ID3D11DeviceContext_PSSetShaderResources(c, 0, 2, view);
         ID3D11DeviceContext_Draw(c, 3, 0);
         characters_draw(c, now, before, stencil != NULL, picture);
+        things_draw(c, to, m->corner, depth, now, before, picture);   // last: it changes the targets
     }
     __finally { context_restore(c, &s); }
 }
