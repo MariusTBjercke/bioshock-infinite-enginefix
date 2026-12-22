@@ -127,6 +127,9 @@ Kept quick save in the game, 2026-12-22, build 26635214, one session:
 - Saved: the file was kept after 94 ms. Loaded: back at that save.
 - Saved again, played on until the game made its own checkpoint with a higher number, loaded: the
   quick save came back, and the log has "the game reads the kept save".
+- In a later session, after two restarts and with newer checkpoints from other places: the kept save of
+  the earlier session was loaded (from the log).
+- The text on screen was set at a quick save, without an exception (from the log; not yet confirmed by eye).
 
 Outside the game, the same day:
 
@@ -135,8 +138,7 @@ Outside the game, the same day:
 - The check accepts all 30 real checkpoint files at hand (`.sav` and `.bkm`, old and new game version).
 - The addresses and the first bytes of each function were compared with the exe.
 
-Not tested: loading the kept save after a restart of the game, a DLC, and the text on screen, which
-is new and has not run in the game.
+Not tested: a DLC.
 
 2026-12-19, in the first church, build 26635214:
 
