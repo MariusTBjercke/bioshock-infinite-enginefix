@@ -25,13 +25,20 @@ static int g_installed;
 static volatile float g_factor = 1.0f;
 static volatile float g_seen;       // the game's last value, for the log
 
+// Only the game's normal limit is moved. When it sets another one itself, as it does at times with the
+// sniper rifle, that value is there for a reason: multiplied, the sight of the rifle is cut away.
+static float used(float v)
+{
+    return v == DEFAULT_NEAR ? v * g_factor : v;
+}
+
 // __fastcall with one argument takes it in ECX and cleans nothing up, like the original.
 static float __fastcall near_plane(const BYTE* camera)
 {
     const BYTE* o = *(const BYTE* const*)(camera + CAMERA_OVERRIDE);
     float v = o ? *(const float*)(o + OVERRIDE_NEAR) : DEFAULT_NEAR;
     g_seen = v;
-    return v * g_factor;
+    return used(v);
 }
 
 // 1 to MAX_FACTOR. Anything else, also text that is no number, is the game's own behaviour.
@@ -81,6 +88,6 @@ void near_plane_tick(void)
     seen = g_seen;
     if (seen != logged) {
         logged = seen;
-        logf_("fix: distant flicker: the game's near limit is %.2f, used %.2f", seen, seen * g_factor);
+        logf_("fix: distant flicker: the game's near limit is %.2f, used %.2f", seen, used(seen));
     }
 }

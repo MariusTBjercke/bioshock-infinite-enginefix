@@ -27,10 +27,18 @@ In game it was 10.
 ## Change
 
 The function is replaced (19 bytes checked first) with one that returns the same value times
-`distant_flicker`, 1 to 10. The ini is read again every two seconds, so it can be tuned in play.
+`distant_flicker`, 1 to 10, when it is the normal 10. Any other value is the game's own choice and is
+returned as it is. The ini is read again every two seconds, so it can be tuned in play.
 
 Higher is steadier far away, but what is closer to the camera than the limit is not drawn. With 2 the
 limit is 20 units.
+
+## The sniper rifle's sight
+
+Reported 2026-12-23 with factor 2: aiming with the sniper rifle zooms, but shows no sight; it appears for a
+moment after a shot. In that session's log the game's limit goes from 10 to 15 for a few seconds at a
+time, and the fix made that 30. The likely reason is that the sight is nearer than 30 units and the recoil
+moves it. Since then only the normal limit is multiplied. Not seen in the game yet.
 
 ## Verified
 

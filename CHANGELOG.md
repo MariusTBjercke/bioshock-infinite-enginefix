@@ -5,6 +5,8 @@
 **Engine Fix**
 
 - Quick save: when a save or load is refused, a short text on screen says so. Before, there was only a sound.
+- `distant_flicker` above 1: the limit is left alone while the game sets its own, as it does with the sniper
+  rifle, whose sight went missing.
 
 ## 0.1.1 (2026-12-22)
 
