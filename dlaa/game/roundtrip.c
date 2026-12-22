@@ -25,6 +25,7 @@
 #include "texture_bias.h"
 #include "trace.h"
 #include <d3d11_4.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -397,11 +398,21 @@ const char* roundtrip_mode_name(int mode) { return k_mode[mode]; }
 // The mode that can be used: DLAA when small is not possible.
 static int mode_now(void) { return g_cfg.camera && !g_cfg.small_scene && !g_noSmall ? g_cfg.mode : 0; }
 
-// The size of the scene behind a picture of this size. Multiples of four, because the game divides it.
+// The size of the scene behind a picture of this size. DLSS enlarges by one number for both directions, so
+// the shape has to be exactly the same, or everything lies beside its place near the edges. Multiples of
+// four when there is one close enough, because the game divides the size.
 static void size_of_scene(int mode, UINT width, UINT height, UINT* w, UINT* h)
 {
     static const double part[MODES] = { 1, 1 / 1.5, 0.58, 0.5 };
-    *w = (UINT)(width * part[mode] / 4 + 0.5) * 4;
+    UINT a = width, b = height, t, by, n;
+    while (b) { t = a % b; a = b; b = t; }
+    for (by = 4; by; by /= 2) {
+        n = (UINT)(part[mode] * a / by + 0.5);      // the shape is width / a to height / a
+        *w = width / a * by * n;
+        *h = height / a * by * n;
+        if (n && fabs((double)*w / width / part[mode] - 1) < 0.03) return;
+    }
+    *w = (UINT)(width * part[mode] / 4 + 0.5) * 4;  // an odd shape
     *h = (UINT)(height * part[mode] / 4 + 0.5) * 4;
 }
 

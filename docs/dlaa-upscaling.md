@@ -175,10 +175,12 @@ Built: `[dlaa] mode=DLAA`, `Quality`, `Balanced` or `Performance`, also a line i
 | Mode | Part of width and height | 3840x2160 from | Jitter positions | Texture bias |
 |---|---|---|---:|---:|
 | Quality | 2/3 | 2560x1440 | 18 | -0.585 |
-| Balanced | 0.58 | 2228x1252 | 24 | -0.786 |
+| Balanced | 0.58 | 2240x1260 | 24 | -0.778 |
 | Performance | 1/2 | 1920x1080 | 32 | -1 |
 
-Sizes are rounded to four pixels, because the game divides them by four for light shafts and bloom.
+Sizes have **exactly the shape of the screen**, in multiples of four pixels where one is close enough, because the game
+divides them by four for light shafts and bloom. Rounding width and height one by one is wrong: with 480x272 for
+960x540 the DLSS picture lay beside its place more and more towards the sides (error 2.53, with 480x270 0.34).
 
 **A small view without a result** (time limit, helper gone, starting, a matrix nobody knows) is stretched, with its
 jitter taken out. A full-size view that arrives in a small session is left alone. When the scene cannot be drawn small
