@@ -1009,6 +1009,7 @@ static int circle_draw(void)
 
 #include "roundtrip_scenarios.h"
 #include "dlaa_scenarios.h"
+#include "panel_scenario.h"
 #include "character_scenarios.h"
 
 // ---- all of them --------------------------------------------------------
@@ -1018,7 +1019,7 @@ static const struct { const char* name; int (*run)(void); } k_scenarios[] = {
     { "build", other_build }, { "bytes", other_bytes }, { "old", NULL }, { "overlay", overlay },
     { "circle", circle }, { "circle-draw", circle_draw },
     { "rt", rt_works }, { "rt-off", rt_off }, { "rt-missing", rt_missing }, { "rt-wrong", rt_wrong },
-    { "rt-killed", rt_killed }, { "rt-slow", rt_slow }, { "rt-memory", rt_memory }, { "rt-overlay", rt_overlay },
+    { "rt-killed", rt_killed }, { "rt-slow", rt_slow }, { "rt-memory", rt_memory }, { "rt-overlay", rt_overlay }, { "rt-panel", rt_panel },
     { "rt-exit", rt_exit }, { "rt-large", rt_large },
     { "dlaa-motion", dlaa_motion }, { "dlaa-frames", dlaa_frames }, { "dlaa-jitter", dlaa_jitter }, { "dlaa-view", dlaa_view },
     { "dlaa-missing", dlaa_missing }, { "dlaa-refused", dlaa_refused }, { "dlaa-bytes", dlaa_bytes },

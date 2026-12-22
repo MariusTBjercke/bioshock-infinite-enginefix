@@ -148,6 +148,12 @@ ScreenPercentage at 100.
    pictures get a little less exact. `-` on the number pad switches between the value and 1 (DLSS's own choice).
    Numbers: [docs/validation/dlaa-game-2026-12-22.md](../docs/validation/dlaa-game-2026-12-22.md).
 
+**On the screen** (`game/panel.c`, `game/screen_text.c`, `[screen]` in the ini). A key that switches something shows the
+new state for three seconds. `+` on the number pad opens a small menu with the frame rate and the wait: 8 and 2 choose
+a line, 4 and 6 change it (Num Lock on). The game sees these keys too. Lamps and model are saved in the ini; another
+model starts a new session of the helper, which takes some seconds. The text is drawn into the back buffer just before
+the game's end-of-frame function, so no graphics overlay is involved, and nothing is drawn when there is no text.
+
 **Not solved:** rigid things that move (doors, lifts, gondolas, props in a hand), leaves and water have only the
 camera's motion, so they may smear. So do the shadows of characters, and what is seen through something translucent.
 What rigid things need: [docs/dlaa-frame.md](../docs/dlaa-frame.md), section 8. Advanced

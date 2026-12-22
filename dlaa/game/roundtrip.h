@@ -18,9 +18,19 @@ int roundtrip_enabled(void);          // [roundtrip] enabled, and everything it 
 void roundtrip_enable(void);          // from DllMain, when the hooks are in place
 int roundtrip_wanted(void);           // enabled, switched on and not given up
 void roundtrip_frame(const scene_inputs* in);   // drawing thread, before the game reads the picture
-void roundtrip_frame_end(void);       // drawing thread: looks at the key
+void roundtrip_frame_end(void);       // drawing thread
 void roundtrip_resize(void);          // any thread
 void roundtrip_compare(void);         // compares the picture before and after, in the next frame
+// For the menu, all from the drawing thread.
+typedef struct {
+    int on, ready, came_back;          // came_back: this frame did
+    const char* why;                   // it was given up, NULL when somebody switched it off
+    float exposure;
+    double wait_ms, helper_ms;         // of this frame
+} roundtrip_state_now;
+roundtrip_state_now roundtrip_look(void);
+void roundtrip_set_exposure(float to);
+void roundtrip_restart(void);          // for settings the helper reads only at its start
 void roundtrip_note(const char* why); // logs a reason why a frame was left alone, each one once
 
 // For tests: switching on and off like the key does (2 also ends the helper), and

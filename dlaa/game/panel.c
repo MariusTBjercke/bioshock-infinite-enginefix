@@ -1,0 +1,141 @@
+#include "panel.h"
+#include "helper_client.h"
+#include "roundtrip.h"
+#include "screen_text.h"
+#include "text.h"
+#include <stdio.h>
+#include <string.h>
+
+#define MESSAGE_MS 3000
+
+enum { ROW_DLAA, ROW_LAMPS, ROW_MODEL, ROWS };
+static int g_open, g_row, g_pressed;
+static ULONGLONG g_until;              // the message goes away
+static float g_lamps;                  // the value - goes back to
+static const float k_lamps[] = { 1, 0.5f, 0.25f, 0.1f, 0.05f, 0.02f };
+#define LAMPS ((int)(sizeof k_lamps / sizeof *k_lamps))
+
+static struct { double last, sum, worst, wait, helper, next; UINT frames, came; } g_n;
+static struct { double ms, worst, wait, helper; } g_shown;
+
+void __cdecl dlaa_panel_press(int key) { g_pressed = key; }
+
+static int pressed(int key)
+{
+    static struct { unsigned char down, polled; } k[256];
+    DWORD pid = 0;
+    int down, press;
+    SHORT now;
+    if (!key) return 0;
+    if (g_pressed == key) { g_pressed = 0; return 1; }
+    // The lowest bit is a press since the last look, also when the key is up again. The first one may be old.
+    now = GetAsyncKeyState(key);
+    down = (now & 0x8000) != 0;
+    press = !k[key].down && (down || (now & 1)) && k[key].polled;
+    k[key].down = (unsigned char)down;
+    k[key].polled = 1;
+    if (press) GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return press && pid == GetCurrentProcessId();
+}
+
+static void set_lamps(float to, int keep)
+{
+    char text[16];
+    roundtrip_set_exposure(to);
+    if (to != 1) g_lamps = to;
+    sprintf_s(text, sizeof text, "%g", to);
+    logf_("dlaa: exposure %s", text);
+    if (keep) ini_write("dlaa", "exposure", text);
+}
+
+static void change(int by)
+{
+    char text[2] = { 0 };
+    int i;
+    if (g_row == ROW_DLAA) dlaa_roundtrip_switch(!roundtrip_look().on);
+    if (g_row == ROW_LAMPS) {
+        float now = roundtrip_look().exposure;
+        for (i = 0; i < LAMPS - 1 && k_lamps[i] > now + 0.001f; i++) { }
+        i += by;
+        set_lamps(k_lamps[i < 0 ? 0 : i >= LAMPS ? LAMPS - 1 : i], 1);
+    }
+    if (g_row == ROW_MODEL) {
+        g_cfg.preset = 11 + (g_cfg.preset - 11 + by + 3) % 3;
+        text[0] = (char)('A' + g_cfg.preset - 1);
+        logf_("dlaa: preset %s", text);
+        ini_write("dlaa", "preset", text);
+        roundtrip_restart();
+    }
+}
+
+static void keys(void)
+{
+    int show = 0;
+    if (pressed(g_cfg.rt_key)) { dlaa_roundtrip_switch(!roundtrip_look().on); show = 1; }
+    if (g_cfg.runtime && pressed(g_cfg.exposure_key)) { set_lamps(roundtrip_look().exposure == 1 ? g_lamps : 1, 0); show = 1; }
+    if (pressed(g_cfg.menu_key)) g_open = !g_open;
+    if (g_open) {
+        if (pressed(VK_NUMPAD8)) g_row = (g_row + ROWS - 1) % ROWS;
+        if (pressed(VK_NUMPAD2)) g_row = (g_row + 1) % ROWS;
+        if (pressed(VK_NUMPAD4)) change(-1);
+        if (pressed(VK_NUMPAD6)) change(1);
+    }
+    if (show) g_until = GetTickCount64() + MESSAGE_MS;
+}
+
+static void count(const roundtrip_state_now* r)
+{
+    double t = now_ms();
+    if (g_n.last > 0 && t - g_n.last < 1000) {
+        g_n.frames++;
+        g_n.sum += t - g_n.last;
+        g_n.worst = max(g_n.worst, t - g_n.last);
+        if (r->came_back) { g_n.came++; g_n.wait += r->wait_ms; g_n.helper += r->helper_ms; }
+    }
+    g_n.last = t;
+    if (t < g_n.next) return;
+    g_shown.ms = g_n.frames ? g_n.sum / g_n.frames : 0;
+    g_shown.worst = g_n.worst;
+    g_shown.wait = g_n.came ? g_n.wait / g_n.came : 0;
+    g_shown.helper = g_n.came ? g_n.helper / g_n.came : 0;
+    memset(&g_n, 0, sizeof g_n);
+    g_n.last = t;
+    g_n.next = t + 500;
+}
+
+static void row(text_span* s, int which, const char* name, const char* value)
+{
+    span_printf(s, "%s %s: %s\n", g_open && g_row == which ? ">" : "  ", name, value);
+}
+
+static void write(text_span* s, const roundtrip_state_now* r)
+{
+    char text[64];
+    row(s, ROW_DLAA, "DLAA", !r->on ? "OFF" : r->ready ? "ON" : "starting...");
+    if (!r->on && r->why) span_printf(s, "     %s\n", r->why);
+    sprintf_s(text, sizeof text, r->exposure == 1 ? "as DLSS makes them" : "brighter (%g)", r->exposure);
+    row(s, ROW_LAMPS, "Small lamps", text);
+    if (!g_open) return;
+    sprintf_s(text, sizeof text, "%c", 'A' + g_cfg.preset - 1);
+    row(s, ROW_MODEL, "DLSS model", text);
+    if (g_shown.ms > 0) span_printf(s, "   %.0f fps, %.1f ms a frame, slowest %.1f ms\n", 1000 / g_shown.ms, g_shown.ms, g_shown.worst);
+    if (g_shown.wait > 0) span_printf(s, "   Waiting for the picture %.1f ms, DLSS itself %.1f ms\n", g_shown.wait, g_shown.helper);
+    span_printf(s, "   Number pad: 8 and 2 choose, 4 and 6 change");
+}
+
+void panel_frame(ID3D11Device* device, ID3D11DeviceContext* context, IDXGISwapChain* swap)
+{
+    static int broken;
+    char text[1024] = "";
+    text_span s = { text, sizeof text, 0 };
+    roundtrip_state_now r;
+    if (!roundtrip_enabled()) return;
+    if (!g_lamps) g_lamps = g_cfg.exposure == 1 ? 0.25f : g_cfg.exposure;
+    keys();
+    r = roundtrip_look();
+    count(&r);
+    if (broken || !g_cfg.screen_text || (!g_open && GetTickCount64() >= g_until)) return;
+    write(&s, &r);
+    __try { screen_text_draw(device, context, swap, text); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { broken = 1; logf_("screen: an exception while drawing text, no more text"); }
+}

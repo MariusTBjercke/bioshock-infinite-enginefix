@@ -69,7 +69,9 @@ static volatile LONG g_drain;        // frames that may still have jitter after 
 static int g_trust;                  // sinks when frames come without a known camera
 static DsfDlss5Frame g_last;
 static UINT g_backCount;
-static int g_plainExposure;          // the key asked for DLSS's own exposure
+static float g_exposure;
+static double g_waited, g_helperMs;  // of the last frame that came back
+static const char* volatile g_gaveUp;   // why, NULL when it was the key
 
 // How a session ends: try again after a pause (a limited number of times), start anew at once
 // because the game changed something, or stay off until the key is pressed.
@@ -331,6 +333,7 @@ static void close_now(void)
     if (g_closeKind == AGAIN && ++g_failures > MOST_FAILURES) g_closeKind = OFF;
     if (g_closeKind == OFF && g_on) {
         g_on = 0;
+        g_gaveUp = g_why;
         logf_("roundtrip: off, the game draws as always (key 0x%02X tries again)", g_cfg.rt_key);
     }
     g_state = IDLE;
@@ -465,7 +468,7 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
     f.flags |= DSF_DLSS5_FRAME_GPU_TIME | (g_cfg.runtime ? 0 : DSF_DLSS5_FRAME_BYPASS);
     f.feature = DSF_DLSS5_FEATURE_DLAA;
     f.mv_scale[0] = f.mv_scale[1] = 1;
-    f.exposure_scale = g_plainExposure ? 1 : g_cfg.exposure;
+    f.exposure_scale = g_exposure;
     g_last = f;
     // The first frame of a session also pays for making the textures resident and for starting DLSS.
     if (n == 1 && limit < 1000) limit = 1000;
@@ -485,6 +488,8 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
     COPY(in->color, s->slot[DSF_DLSS5_SLOT_OUTPUT]);
     count_time(&g_time.wait, t);
     if (a.gpu_ms > 0) g_time.helper_gpu += a.gpu_ms;
+    g_waited = t;
+    g_helperMs = a.gpu_ms;
     if (f.flags & DSF_DLSS5_FRAME_RESET) g_time.resets++;
     if (now) {
         g_before = *now;
@@ -596,6 +601,7 @@ void roundtrip_enable(void)
     InitializeCriticalSection(&g_noteLock);
     g_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     g_on = g_enabled = g_wake != NULL;
+    g_exposure = g_cfg.exposure;
     logf_("roundtrip: on, %s; key=0x%02X timeout_ms=%d min_free_mb=%d", g_cfg.runtime ? "DLAA" : "copies only", g_cfg.rt_key,
           g_cfg.rt_timeout_ms, g_cfg.rt_min_free_mb);
     if (g_cfg.camera)
@@ -609,6 +615,7 @@ void __cdecl dlaa_roundtrip_switch(int on)
     if (!g_enabled) return;
     EnterCriticalSection(&g_lock);
     g_on = on == 1;
+    g_gaveUp = NULL;
     g_failures = 0;
     g_notBefore = 0;
     camera_jitter(0);
@@ -644,39 +651,36 @@ static void time_frame(void)
     was = is;
 }
 
-typedef struct { int down, polled; } key_state;
-
-static int pressed(int vk, key_state* k)
+roundtrip_state_now roundtrip_look(void)
 {
-    DWORD pid = 0;
-    int down, press;
-    SHORT key;
-    if (!vk) return 0;
-    // The lowest bit is a press since the last look, also when the key is up again. The first one may be old.
-    key = GetAsyncKeyState(vk);
-    down = (key & 0x8000) != 0;
-    press = !k->down && (down || (key & 1)) && k->polled;
-    k->down = down;
-    k->polled = 1;
-    if (press) GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-    return press && pid == GetCurrentProcessId();
+    roundtrip_state_now r = { 0 };
+    r.on = g_on;
+    r.ready = g_state == READY;
+    r.came_back = g_cameBack;
+    r.why = g_gaveUp;
+    r.exposure = g_exposure;
+    r.wait_ms = g_waited;
+    r.helper_ms = g_helperMs;
+    return r;
+}
+
+void roundtrip_set_exposure(float to) { g_exposure = to; }
+
+void roundtrip_restart(void)
+{
+    EnterCriticalSection(&g_lock);
+    leave("another setting", CHANGED);
+    LeaveCriticalSection(&g_lock);
 }
 
 void roundtrip_frame_end(void)
 {
-    static key_state on, exposure;
     if (!g_enabled) return;
     time_frame();
     if (!g_cameBack) camera_jitter(0);
     g_cameBack = 0;
     characters_frame_end();
     if (g_drain > 0) g_drain--;
-    // The helper stays, so that on and off can be compared at once.
-    if (pressed(g_cfg.rt_key, &on)) dlaa_roundtrip_switch(!g_on);
-    if (g_cfg.runtime && pressed(g_cfg.exposure_key, &exposure)) {
-        g_plainExposure = !g_plainExposure;
-        logf_("dlaa: exposure %g", g_plainExposure ? 1.0 : (double)g_cfg.exposure);
-    }
 }
 
 void roundtrip_resize(void)

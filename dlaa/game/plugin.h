@@ -30,9 +30,12 @@ typedef struct {
     int preset;          // 11 is K
     float exposure;      // [dlaa] exposure, given to DLSS; below 1 small lamps keep more light
     int exposure_key;    // [dlaa] exposure_key
+    int screen_text;     // [screen] text
+    int menu_key;        // [screen] menu_key
 } config;
 
 extern config g_cfg;
 extern char g_dir[MAX_PATH];   // folder of this plugin
 
 void logf_(const char* fmt, ...);
+void ini_write(const char* sec, const char* key, const char* value);

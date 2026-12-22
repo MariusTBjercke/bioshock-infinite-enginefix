@@ -32,6 +32,7 @@
 #include "characters.h"
 #include "game_build.h"
 #include "insert_point.h"
+#include "panel.h"
 #include "roundtrip.h"
 #include "shader_store.h"
 #include "trace.h"
@@ -101,7 +102,10 @@ static void __fastcall end_frame(renderer* r, void* edx, viewport* v, int presen
                 seen = 1;
                 logf_("frame: the first one ends, %ux%u, thread %lu", v->width, v->height, GetCurrentThreadId());
             }
-            if (ours) trace_frame_end();
+            if (ours) {
+                trace_frame_end();
+                panel_frame(r->device, r->context, v->swap);
+            }
             o_end_frame(r, edx, v, present, vsync);
             if (ours) {
                 roundtrip_frame_end();

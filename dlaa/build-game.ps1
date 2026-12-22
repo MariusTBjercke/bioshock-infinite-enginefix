@@ -37,7 +37,8 @@ function Invoke-Cl([string]$name, [string[]]$files, [string[]]$compile, [string]
 
 # The shaders become headers, so the game needs no compiler.
 foreach ($shader in @(@("motion", "corner", "vs_5_0"), @("motion", "motion", "ps_5_0"), @("motion", "picture", "ps_5_0"),
-                      @("characters", "body", "vs_5_0"), @("characters", "motion", "ps_5_0"), @("characters", "picture", "ps_5_0"))) {
+                      @("characters", "body", "vs_5_0"), @("characters", "motion", "ps_5_0"), @("characters", "picture", "ps_5_0"),
+                      @("screen_text", "corner", "vs_5_0"), @("screen_text", "text", "ps_5_0"))) {
   $name = "$($shader[0])_$($shader[1])"
   cmd /d /c "call `"$vcvarsall`" x86 >nul && fxc /nologo /WX /O3 /T $($shader[2]) /E $($shader[1]) /Vn k_$name /Fh `"$objects\$name.h`" `"$source\$($shader[0]).hlsl`" >nul"
   if ($LASTEXITCODE -ne 0) { throw "Compiling $name failed with exit code $LASTEXITCODE" }
@@ -45,7 +46,7 @@ foreach ($shader in @(@("motion", "corner", "vs_5_0"), @("motion", "motion", "ps
 
 $asi = Join-Path $out "bioshock_infinite_dlaa.asi"
 $files = Get-ChildItem -LiteralPath $source -Filter *.c | ForEach-Object { $_.FullName }
-Invoke-Cl "bioshock_infinite_dlaa" $files @("/LD") "d3d11.lib dxguid.lib user32.lib /OUT:`"$asi`" /IMPLIB:`"$objects\dlaa.lib`""
+Invoke-Cl "bioshock_infinite_dlaa" $files @("/LD") "d3d11.lib dxguid.lib user32.lib gdi32.lib /OUT:`"$asi`" /IMPLIB:`"$objects\dlaa.lib`""
 Copy-Item -LiteralPath (Join-Path $source "bioshock_infinite_dlaa.ini") -Destination $out -Force
 Write-Host "Built $asi"
 if (-not ($Test -or $Dlaa)) { exit 0 }

@@ -58,6 +58,11 @@ static int ini_key(const char* sec, const char* key, const char* def)
     return v > 0 && v < 255 ? v : 0;
 }
 
+void ini_write(const char* sec, const char* key, const char* value)
+{
+    if (!WritePrivateProfileStringA(sec, key, value, g_ini)) logf_("ini: %s cannot be written (%lu)", key, GetLastError());
+}
+
 static uint64_t ini_hash(const char* sec, const char* key, const char* def)
 {
     char text[32];
@@ -140,6 +145,8 @@ static void attach(HINSTANCE inst)
     g_cfg.rt_min_free_mb = ini_int("roundtrip", "min_free_mb", 400, 0, 4000);
     g_cfg.rt_retry_seconds = ini_int("roundtrip", "retry_seconds", 10, 1, 600);
     g_cfg.rt_shader = ini_hash("roundtrip", "shader", "554103251cc8923d");
+    g_cfg.screen_text = ini_int("screen", "text", 1, 0, 1);
+    g_cfg.menu_key = ini_key("screen", "menu_key", "0x6B");
     read_dlaa();
     logf_("config: key=0x%02X frames=%d pictures=%d picture_width=%d pictures_max=%d "
           "constants_draws=%d min_free_mb=%d", g_cfg.key, g_cfg.frames,
