@@ -1,7 +1,7 @@
 # Camera matrices: where to add jitter and where to read motion
 
-Static reading of the Steam build 26635214 (`TimeDateStamp 6AF67D46`). Nothing here has been
-checked in the running game yet. All addresses are RVAs (image base `0x400000` removed).
+Static reading of the Steam build 26635214 (`TimeDateStamp 6AF67D46`). Parts have since been checked
+against frame traces of the running game ([dlaa-frame.md](dlaa-frame.md)); see the list at the end. All addresses are RVAs (image base `0x400000` removed).
 
 Confidence words: **confirmed** = read in the code; **likely** = fits the code and Unreal Engine 3,
 but one step is assumed; **guess** = a lead only. Function and field names are Unreal Engine 3
@@ -27,8 +27,8 @@ returns, and only when it was called from BeginRenderingViewFamily (return addre
 - Depth is normal (0 near, about 0.999 far), cleared to 1.0, with an infinite far plane.
 - The weapon uses the same view-projection buffer and depth range as the world. It is separated
   with the stencil buffer.
-- The world's depth is overwritten before the foreground group is drawn. Copy depth before RVA
-  `0x5B07A0` runs (section 5).
+- The world's depth is overwritten before the foreground group is drawn (RVA `0x5B07A0`, section 5). The
+  game makes its own R32_FLOAT copy just before, which stays valid; no copy of ours is needed.
 - No previous transform per object or bone was found.
 
 ## 1. FSceneView constructor
@@ -183,7 +183,8 @@ view-projection, view origin)`, `ret 0Ch`. About 30 places call it. All pass `vi
 
 The inverse matrices are not in these buffers. They are set as ordinary shader parameters:
 
-- `+0x340` by `0x4E5380`, likely for deferred lights and shadows.
+- `+0x340` by `0x4E5380`, likely for deferred lights and shadows. (In the traces: `ScreenToTranslatedWorldMatrix`
+  for lights and shadow projection, `ScreenToWorld` for fog and light shafts.)
 - `+0x1F0` by `0x4E3DB0` and `0x5EC6E0`, and by the motion blur setters.
 - `+0x300` for the camera directions of sprites and particles (`0x51E630`, `0x51ECD0`, `0x55C1A0`,
   `0x55C9D0`, `0x5608A0`).
@@ -205,13 +206,14 @@ The inverse matrices are not in these buffers. They are set as ordinary shader p
   stencil test "not equal `0x80`" (**confirmed**), so every pixel that is not weapon gets a new
   depth, **likely** 1.0 (far). After this the depth buffer has only the weapon in it.
 
-**DLSS and the motion vectors must therefore use a copy of depth taken before `0x5B07A0`** (called at
-RVA `0x4CE14F` and `0x4CE15B`), or at the end of group 1. A hook at the start of that function is a
-good place to copy it.
+**DLSS and the motion vectors must therefore use depth from before `0x5B07A0`** (called at RVA `0x4CE14F`
+and `0x4CE15B`). The traces show that the game has it already: after translucency, just before this quad, it
+copies the depth buffer to an R32_FLOAT texture and does not write to that again in the frame. A hook here is
+not needed.
 
 This is good for DLSS: the weapon gets the same jitter and has usable depth. But camera motion
-vectors are wrong for the weapon, because it follows the camera. Stencil bit `0x80` could mark those
-pixels, if it is still there when the plugin reads it.
+vectors are wrong for the weapon, because it follows the camera. Stencil bit `0x80` marks those pixels: it
+is cleared after the pre-pass, but the base pass sets it again, and it then stays until post-processing.
 
 A weapon FOV may still be applied through the object's own transform. No such code was found, but
 the search was short.
@@ -309,7 +311,8 @@ The state gets its projection from the FViewInfo, so it holds the jittered one a
 difference is under a pixel. It reaches the game's motion blur, which reads `+0x10F0` and `+0x1130`
 in seven shader setters (`0x2AD990`, `0x2AE4D0`, `0x2AF010`, `0x2AFB50`, `0x2B0690`, `0x2B11D0`,
 `0x2B1D10`, chosen in `0x2EFAC0`). These setters use the current inverse matrix and the previous
-camera, so the blur is made from depth and camera movement. **Likely** TMotionBlur shaders.
+camera, so the blur is made from depth and camera movement. **Likely** TMotionBlur shaders. No such pass
+ran in the traces, not even with the camera turning.
 
 **Objects and bones: none found.** What was searched: ASCII and UTF-16 strings for velocity,
 previous and motion blur names, and all code that reads the previous-camera fields. The only
@@ -342,20 +345,24 @@ base, so compare them after adding `g_base - 0x400000`, or skip them.
 At `0x4951C0` the first three instructions are 6 bytes and have no relative addresses, so a 5-byte
 jump fits.
 
-## Open questions / to confirm at runtime
+## To confirm at runtime
 
-1. The FSceneRenderer constructor returns to `0x4A54FB` once per frame in play, with State not 0.
-   Check menus, loading screens and cutscenes too.
-2. The matrix in VS slot 1 equals `FViewInfo+0x1B0` in the world passes, and changes with the jitter.
-3. The weapon's draws use that same matrix and a viewport depth range of 0 to 1.
-4. Stencil bit `0x80` marks the weapon after the pre-pass, and how long it stays. Compare depth
-   before and after the large quad at `0x5B07A0`, and see that it runs every frame.
-5. Depth is cleared to 1.0 and the compare function is LESS_EQUAL, in the bound D3D11 state.
-6. `+0x10A0` bit 2 is set after a load, a teleport and a cutscene cut, and not in normal play.
-7. `+0x10B0` equals the last frame's `+0x240`.
-8. With `ScreenPercentage` under 100: the size and offset of the viewport, unchanged target size, and
-   a HUD at full size.
-9. Shadows, light shafts and lens flares are steady with jitter on. This also covers the missing
-   answer about cascade fitting.
-10. The optional interface at RVA `0x1320558`, which can change the matrices in CalcSceneView, is not
-    active. The recommended hook comes after it in any case.
+Checked with the traces of 2026-12-22 ([dlaa-frame.md](dlaa-frame.md)):
+
+- [ ] 1. The FSceneRenderer constructor returns to `0x4A54FB` once per frame in play, with State not 0.
+  Check menus, loading screens and cutscenes too. (The traces do not show calls in the exe.)
+- [x] 2. VS slot 1 has the translated view-projection in all world passes, one matrix per frame, each
+  register a row for row vectors. Still open: that it is `FViewInfo+0x1B0` and changes with the jitter.
+- [x] 3. The weapon's draws use that same matrix and a viewport depth range of 0 to 1.
+- [x] 4. Stencil bit `0x80` marks the weapon until post-processing (set again in the base pass), and the
+  large quad runs in every frame. Still open: the depth it writes.
+- [x] 5. Depth is cleared to 1.0 and the compare function is LESS_EQUAL. PS slot 2 has
+  `(-19.98, 0.999, -0.05005, -0.05)` at `0x10`, which fits `P32, P22, 1/P32, P22/P32` with near plane 20.
+- [ ] 6. `+0x10A0` bit 2 is set after a load, a teleport and a cutscene cut, and not in normal play.
+- [ ] 7. `+0x10B0` equals the last frame's `+0x240`.
+- [ ] 8. With `ScreenPercentage` under 100: the size and offset of the viewport, unchanged target size, and
+  a HUD at full size.
+- [ ] 9. Shadows, light shafts and lens flares are steady with jitter on. This also covers the missing
+  answer about cascade fitting.
+- [ ] 10. The optional interface at RVA `0x1320558`, which can change the matrices in CalcSceneView, is not
+  active. The recommended hook comes after it in any case.
