@@ -2,5 +2,5 @@
 // Keep in sync with the top entry of CHANGELOG.md; tools\check-repo.ps1 checks it.
 #pragma once
 
-#define ENGINEFIX_VERSION       "0.1.0"
-#define ENGINEFIX_VERSION_BIN   0,1,0,0
+#define ENGINEFIX_VERSION       "0.1.1"
+#define ENGINEFIX_VERSION_BIN   0,1,1,0

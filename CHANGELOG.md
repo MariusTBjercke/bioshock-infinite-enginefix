@@ -1,11 +1,13 @@
 # Changelog
 
-## Not released
+## 0.1.1 (2026-12-22)
 
 **DLSS**
 
 - Quality, Balanced and Performance: metal and other shiny surfaces no longer get brighter and sharper reflections than
   at full size. DLAA was right already.
+
+**Engine Fix:** the same as in 0.1.0, only the version number is new.
 
 ## 0.1.0 (2026-12-22)
 

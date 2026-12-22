@@ -4,7 +4,7 @@ Runtime fixes for **BioShock Infinite: Legacy Edition** on PC: a small plugin th
 problems in memory while the game runs. The game's files are never modified, and your
 saves only if you turn on quick save.
 
-**Status: 0.1.0 is the first release.** Two downloads on
+**Status: 0.1.1 is the newest release.** Two downloads on
 [Releases](https://github.com/MariusTBjercke/bioshock-infinite-enginefix/releases): the **Engine Fix**, and
 **DLSS**, an optional plugin of its own that is off until you switch it on. Each works without the other.
 
