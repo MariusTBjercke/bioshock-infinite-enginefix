@@ -32,6 +32,14 @@
 #define FN_DISK_READER   0x0026B450u   // opens a file on disk as an engine archive
 #define SLOT_READER      0x00FBCE3Cu   // checkpoint reader thread: Run
 #define FN_READER        0x008648A0u
+#define SLOT_INDICATOR   0x00FD81FCu   // the save text on screen: Update(float)
+#define FN_INDICATOR     0x008DA480u
+#define FN_FIND_CHILD    0x008DD560u   // UI object: its child with this name
+#define FN_LABEL_GAME    0x008DE550u   // text field: show a text from the language files
+#define FN_LABEL_TEXT    0x008DE790u   // text field: show this text
+#define VAR_LABEL_NAME   0x0136B048u   // FName of the text field in the indicator
+#define VAR_LABEL_CLASS  0x0136AD98u   // the indicator's class, its section in the language files
+#define VAR_LANGUAGE     0x011909F0u   // wide text, "INT", "FRA"
 #define VAR_ERROR        0x01190C64u   // the error device the game's reader passes on
 #define VAR_WORLD        0x01320558u
 #define VAR_GAME_CLASS   0x013649E0u   // the GameInfo class level scripts require for a checkpoint
@@ -60,6 +68,11 @@
 #define READER_FILE      0x04          // engine_string: the file to read
 #define READER_ARCHIVE   0x10          // result
 #define READER_DONE      0x14
+// Save text on screen ("AUTOSAVING...")
+#define IND_SHOWN_SINCE  0xC4          // double, new each time the game sets the text
+#define IND_FILE         0xD8          // engine_string: the checkpoint file last saved
+#define IND_KIND         0x148         // byte: 0 saving, 1 loading, 2 saving the profile
+#define FIELD_FLAGS      0x74          // bit 0: the text field is ready
 // Object and class
 #define OBJ_CLASS        0x20
 #define CLASS_INDEX      0xC0          // WORD; a subclass is inside [index, index + CLASS_CHILDREN]
@@ -87,6 +100,10 @@ typedef void (__fastcall *load_entry_t)(char* loader, void* edx, char* entry, en
 typedef void (__cdecl *free_t)(void* p);
 typedef void* (__stdcall *disk_reader_t)(const wchar_t* path, int flags, void* error);
 typedef DWORD (__fastcall *reader_t)(char* reader, void* edx);
+typedef void (__fastcall *indicator_t)(char* indicator, void* edx, float dt);
+typedef char* (__fastcall *find_child_t)(char* object, void* edx, const DWORD* name);
+typedef void (__fastcall *label_game_t)(char* field, void* edx, void* cls, const wchar_t* key, int index);
+typedef void (__fastcall *label_text_t)(char* field, void* edx, const engine_string* text);
 
 static tick_t g_tick;
 static int g_saveKey, g_loadKey;
@@ -102,6 +119,12 @@ static char g_saveFile[KEPT_NAME_MAX];     // the file our save is written to, "
 static DWORD g_copySince, g_copyNext;      // g_copySince 0 = no finished save waits to be copied
 static int g_copyFailed;                   // the last quick save is not the kept one
 static BYTE g_keptNow[256];                // slots with a save kept by this session
+
+static indicator_t g_indicator;
+static char* g_engine;
+static char* g_labelField;                 // the text field with our text, NULL = the game's text
+static ULONGLONG g_labelSince;             // IND_SHOWN_SINCE when it was set
+static int g_labelBroken;
 static wchar_t g_serveName[KEPT_NAME_MAX], g_servePath[MAX_PATH];   // for hk_reader
 
 static int focused(void)
@@ -256,12 +279,16 @@ static void save(char* engine)
     logf_("quicksave: save requested, slot %d", slot);
 }
 
-// The file name the writer thread's object was made for. 0 when there is none.
-static int writer_file(const char* writer, char file[KEPT_NAME_MAX])
+// 0 when there is none, or it cannot be a checkpoint's.
+static int file_name(const engine_string* name, char file[KEPT_NAME_MAX])
 {
-    const engine_string* name = (const engine_string*)(writer + WRITER_FILE);
     return name->text && name->count > 1 && name->count <= KEPT_NAME_MAX &&
            WideCharToMultiByte(CP_ACP, 0, name->text, name->count, file, KEPT_NAME_MAX, NULL, NULL) == name->count;
+}
+
+static int writer_file(char* writer, char file[KEPT_NAME_MAX])
+{
+    return file_name((const engine_string*)(writer + WRITER_FILE), file);
 }
 
 // Our request blocks every other one until the writer exists, so the first writer seen after it
@@ -276,6 +303,65 @@ static int save_done(char* engine)
         return 0;
     }
     return !writer || !writer_file(writer, now) || strcmp(now, g_saveFile);
+}
+
+static const wchar_t* label_text(void)
+{
+    static const struct { wchar_t code[4]; const wchar_t* text; } k_text[] = {
+        { L"DEU", L"SCHNELLSPEICHERN..." },
+        { L"ESN", L"GUARDADO R\u00C1PIDO..." },
+        { L"FRA", L"SAUVEGARDE RAPIDE..." },
+        { L"ITA", L"SALVATAGGIO RAPIDO..." },
+        { L"POL", L"SZYBKI ZAPIS..." },
+    };
+    int i;
+    for (i = 0; i < (int)(sizeof k_text / sizeof k_text[0]); i++)
+        if (!_wcsnicmp((const wchar_t*)(g_base + VAR_LANGUAGE), k_text[i].code, 4)) return k_text[i].text;
+    return L"QUICK SAVING...";
+}
+
+// The game sets the text when the indicator appears, not when a second save follows while it is
+// still on screen. So this puts ours there for our file, and the game's back for any other.
+static void label(char* indicator)
+{
+    char file[KEPT_NAME_MAX], *field, *writer;
+    ULONGLONG since = AT(ULONGLONG, indicator, IND_SHOWN_SINCE);
+    int saving = AT(BYTE, indicator, IND_KIND) == 0, ours, set;
+
+    if (g_saveStarted && !g_saveFile[0]) {   // the first writer after our request, see save_done
+        writer = AT(char*, g_engine, ENG_WRITER);
+        if (!writer || !writer_file(writer, g_saveFile)) { g_saveFile[0] = 0; return; }
+    }
+    ours = saving && g_saveFile[0] && file_name((const engine_string*)(indicator + IND_FILE), file) && !strcmp(file, g_saveFile);
+    if (!ours && !g_labelField) return;
+    field = ((find_child_t)(g_base + FN_FIND_CHILD))(indicator, NULL, (const DWORD*)(g_base + VAR_LABEL_NAME));
+    if (!field || !(AT(BYTE, field, FIELD_FLAGS) & 1)) { g_labelField = NULL; return; }
+    set = field == g_labelField && since == g_labelSince;
+    if (ours && !set) {
+        engine_string text;
+        text.text = (wchar_t*)label_text();
+        text.count = text.room = (int)wcslen(text.text) + 1;
+        ((label_text_t)(g_base + FN_LABEL_TEXT))(field, NULL, &text);
+        if (field != g_labelField) logf_("quicksave: text on screen set");
+        g_labelField = field;
+        g_labelSince = since;
+    } else if (!ours) {
+        if (set && saving)
+            ((label_game_t)(g_base + FN_LABEL_GAME))(field, NULL, AT(void*, g_base, VAR_LABEL_CLASS), L"AutoSaveLabel", 0);
+        g_labelField = NULL;
+    }
+}
+
+static void __fastcall hk_indicator(char* indicator, void* edx, float dt)
+{
+    g_indicator(indicator, edx, dt);
+    if (g_labelBroken || !g_engine) return;
+    __try {
+        label(indicator);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_labelBroken = 1;
+        logf_("quicksave: exception 0x%08lX - the text on screen is the game's until restart", GetExceptionCode());
+    }
 }
 
 // Copies the finished save to the folder for kept saves.
@@ -412,6 +498,7 @@ static void before_tick(char* engine)
 
 static void __fastcall hk_tick(char* engine, void* edx, float dt)
 {
+    g_engine = engine;
     if (!g_broken) {
         __try {
             before_tick(engine);
@@ -448,6 +535,21 @@ static int keep_install(const char* plugin_dir)
     return patch_slot("quicksave: checkpoint reader", SLOT_READER, FN_READER, (void*)hk_reader);
 }
 
+// Only the text on screen: without it the keys work the same.
+static void label_install(void)
+{
+    static const unsigned char find[] = { 0x81, 0xC1, 0x98, 0x00, 0x00, 0x00, 0xE9 };
+    static const unsigned char show[] = { 0x55, 0x8B, 0xEC, 0x6A, 0xFF, 0x68 };
+    if (memcmp((void*)(g_base + FN_FIND_CHILD), find, sizeof find) ||
+        memcmp((void*)(g_base + FN_LABEL_GAME), show, sizeof show) ||
+        memcmp((void*)(g_base + FN_LABEL_TEXT), show, sizeof show)) {
+        logf_("quicksave: game code differs - the text on screen is the game's");
+        return;
+    }
+    g_indicator = (indicator_t)(g_base + FN_INDICATOR);
+    patch_slot("quicksave: text on screen", SLOT_INDICATOR, FN_INDICATOR, (void*)hk_indicator);
+}
+
 void quicksave_install(int save_key, int load_key, int keep, const char* plugin_dir)
 {
     static const unsigned char request[] = { 0x51, 0x56, 0x57, 0x8B, 0xF9, 0x8B, 0x0D };
@@ -469,7 +571,9 @@ void quicksave_install(int save_key, int load_key, int keep, const char* plugin_
     g_loadKey = load_key;
     if (_snprintf_s(g_backupDir, sizeof g_backupDir, _TRUNCATE, "%s\\quicksave_backup", plugin_dir) < 0) return;
     g_tick = (tick_t)(g_base + FN_TICK);
-    if (!patch_slot("quicksave: engine tick", SLOT_TICK, FN_TICK, (void*)hk_tick) || !keep) return;
+    if (!patch_slot("quicksave: engine tick", SLOT_TICK, FN_TICK, (void*)hk_tick)) return;
+    label_install();
+    if (!keep) return;
     g_keep = keep_install(plugin_dir);
     if (!g_keep) logf_("quicksave: quick saves are not kept, the load key loads the newest checkpoint");
 }

@@ -85,6 +85,24 @@ saves when Steam's storage is not there. Every other name goes to the game's own
 - The kept save is also there in a new playthrough, until the first quick save in it. Loading it
   goes back to the old playthrough; the current saves are backed up first.
 
+## The text on screen
+
+While it saves, the game shows `AUTOSAVING...`. For a quick save this becomes `QUICK SAVING...`, or
+the same in German, Spanish, French, Italian or Polish; other languages get the English text. Every
+other save keeps the game's text.
+
+| What | RVA |
+|---|---|
+| `XAutoSaveIndicator`: Update | `0x8DA480`, vtable slot `0xFD81FC` |
+| Told that a checkpoint starts or ends, with its file name (kept at `+0xD8`) | `0x8D9B10` |
+| Shows it: picture, and the text `AutoSaveLabel[kind]` from `UserInterface.int` (`+0x148`: 0 saving, 1 loading, 2 profile) | `0x8DB100` |
+| Find the text field; set it from the language files; set it to a given text | `0x8DD560`, `0x8DE550`, `0x8DE790` |
+
+The Update slot is redirected. After the game's own update, if the file name there is that of our
+save, the text field gets our text through the game's own function. When another save starts while
+ours is still on screen, the game does not set the text again, so the plugin puts the game's back.
+No game file, movie or language entry is changed.
+
 ## Backups
 
 The game keeps two `.sav` files and replaces the one with the same name first, so a quick save
@@ -102,20 +120,23 @@ bring enemies, doors or events back wrong. Use the normal checkpoints as the saf
 F1 to F8 are used by Infinite Advanced Configurator, F9 is the game's own screenshot key and F12 is
 Steam's. The game binds F10 and F11 to developer commands.
 
-The kept save: the load goes through the game's own code, but with an entry the game did not make.
-Not yet run in the game.
-
 ## Verification
 
-Kept quick save, 2026-12-22, outside the game only:
+Kept quick save in the game, 2026-12-22, build 26635214, one session:
+
+- Saved: the file was kept after 94 ms. Loaded: back at that save.
+- Saved again, played on until the game made its own checkpoint with a higher number, loaded: the
+  quick save came back, and the log has "the game reads the kept save".
+
+Outside the game, the same day:
 
 - `build.bat test`: the right file with an autosave next to it, two slots, the game's file missing or
   damaged, the copy cannot be written, the old copy cannot be deleted, a damaged kept file.
 - The check accepts all 30 real checkpoint files at hand (`.sav` and `.bkm`, old and new game version).
 - The addresses and the first bytes of each function were compared with the exe.
 
-Not tested: everything that needs the game, so the copy of a real quick save, the load, the reader
-hook, the loading screen, a DLC.
+Not tested: loading the kept save after a restart of the game, a DLC, and the text on screen, which
+is new and has not run in the game.
 
 2026-12-19, in the first church, build 26635214:
 

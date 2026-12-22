@@ -11,6 +11,6 @@ Development build, not for players.
 - Less flicker on distant buildings, off by default (`[fixes] distant_flicker`).
 - Subtitles for Voxophones while they play (`[subtitles] voxophones`).
 - Quick save and quick load keys, off by default (`[quicksave]`). The quick save is kept: autosaves
-  do not replace it.
+  do not replace it. The text on screen says that it is a quick save.
 - Address space log, with the owners of large blocks at level 2 (`[diagnostics] memory_log`).
 - Crash capture: log lines and a minidump on an unhandled exception (`[diagnostics] crash_dump`).
