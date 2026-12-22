@@ -642,6 +642,10 @@ static void time_frame(void)
     static int was;
     double t = now_ms();
     int is = g_cameBack ? 1 : !g_on ? 2 : 0;   // 0: starting, loading, no scene
+    DWORD pid = 0;
+    // Behind another window everything takes longer, and nobody plays.
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (g_cfg.runtime && pid != GetCurrentProcessId()) is = 0;
     if (is && is == was && last > 0 && t - last < 500) {
         EnterCriticalSection(&g_lock);
         count_time(is == 1 ? &g_time.on : &g_time.off, t - last);
