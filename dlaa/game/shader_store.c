@@ -131,6 +131,17 @@ int shaders_find(void* object)
     return r;
 }
 
+uint64_t shaders_hash(void* object)
+{
+    uint64_t hash;
+    int r;
+    AcquireSRWLockShared(&g_lock);
+    r = map_find(&g_shaderMap, object);
+    hash = r >= 0 ? g_records[r].hash : 0;
+    ReleaseSRWLockShared(&g_lock);
+    return hash;
+}
+
 int shaders_get(int record, shader_record* out)
 {
     int ok;

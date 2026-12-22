@@ -22,6 +22,7 @@ typedef struct {
 void shaders_init(void);
 void shaders_add(void* object, char stage, const void* code, SIZE_T size);
 int shaders_find(void* object);                       // record number or -1
+uint64_t shaders_hash(void* object);                  // 0 when it is not known
 int shaders_get(int record, shader_record* out);
 int shaders_read(int record, void* out);              // record.size bytes
 int shaders_count(void);

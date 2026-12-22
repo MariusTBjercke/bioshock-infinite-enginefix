@@ -4,6 +4,7 @@
 #include "trace_internal.h"
 #include "formats.h"
 #include "shader_store.h"
+#include "roundtrip.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,8 +85,7 @@ static void start_late(const capture_set* set)
 
 // ---- begin and end ------------------------------------------------------
 
-// Free address space and the largest free block, in MB.
-static void address_space(UINT* free_mb, UINT* largest_mb)
+void address_space(UINT* free_mb, UINT* largest_mb)
 {
     MEMORY_BASIC_INFORMATION mbi;
     SYSTEM_INFO si;
@@ -318,6 +318,7 @@ void trace_frame_begin(ID3D11Device* device, ID3D11DeviceContext* ctx, IDXGISwap
     poll_key();
     if (!g_requested || g_writing) return;
     g_requested = 0;
+    roundtrip_compare();
     if (g_off) return;
     logf_("trace: asked for");
     __try { begin(device, ctx, swap); }

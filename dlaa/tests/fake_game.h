@@ -23,7 +23,7 @@ typedef struct { const void* data; int size, capacity; } game_bytes;
 typedef struct { D3D11_INPUT_ELEMENT_DESC element[16]; UINT count; } game_declaration;
 // Handles point 8 bytes into these two.
 typedef struct { void* table; int refs; ID3D11VertexShader* shader; void* code; int size; } game_vertex_shader;
-typedef struct { void* table; int refs; char unknown[0x2C]; ID3D11InputLayout* layout; } game_state;
+typedef struct { void* table; int refs; char unknown[0x2C]; ID3D11InputLayout* layout; ID3D11VertexShader* vs; ID3D11PixelShader* ps; } game_state;
 
 static game_renderer g_renderer;
 static HRESULT g_resized;
@@ -82,6 +82,30 @@ static void** __fastcall game_make_state(game_renderer* r, void* edx, void** out
     return out;
 }
 
+static void __fastcall game_set_state(game_renderer* r, void* edx, void* state)
+{
+    game_state* o = (game_state*)((char*)state - 8);
+    (void)edx;
+    ID3D11DeviceContext_IASetInputLayout(r->context, o->layout);
+    ID3D11DeviceContext_VSSetShader(r->context, o->vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(r->context, o->ps, NULL, 0);
+}
+
+// Both draw a triangle over everything. The arguments come through or the stack is wrong.
+static void (*g_atDraw)(void);       // sees the context as the game's own function does
+static UINT g_drawArguments;
+static void __fastcall game_draw(game_renderer* r, void* edx, UINT a, UINT b, UINT c, UINT d, UINT e, UINT f, UINT g, UINT h, UINT i)
+{
+    (void)edx;
+    g_drawArguments = a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 + h * 10000000 + i * 100000000;
+    if (g_atDraw) g_atDraw();
+    ID3D11DeviceContext_Draw(r->context, 3, 0);
+}
+static void __fastcall game_draw_up(game_renderer* r, void* edx, UINT a, UINT b, UINT c, UINT d, UINT e, UINT f, UINT g, UINT h)
+{
+    game_draw(r, edx, a, b, c, d, e, f, g, h, 0);
+}
+
 static void game_unused(void) { printf("  FAIL  a function was called that the stand-in does not have\n"); ExitProcess(1); }
 
 // The first bytes of the game's function, something that undoes them, and a jump to ours.
@@ -122,6 +146,9 @@ static void game_build(void)
     game_function(0x030, 0x644370, plain, 13, (void*)game_make_state);
     game_function(0x03C, 0x644A80, plain, 13, (void*)game_unused);
     game_function(0x040, 0x644450, plain, 13, (void*)game_unused);
+    game_function(0x134, 0x650CA0, "\x53\x55\x56\x8B\x74\x24\x10\x57\x5F\x5E\x5D\x5B", 12, (void*)game_set_state);
+    game_function(0x1FC, 0x6471E0, "\x53\x55\x56\x8B\x74\x24\x10\x8B\xE9\x5E\x5D\x5B", 12, (void*)game_draw);
+    game_function(0x218, 0x6472C0, "\x83\xEC\x0C\x53\x55\x8B\x6C\x24\x18\x5D\x5B\x83\xC4\x0C", 14, (void*)game_draw_up);
     // Read-only, like the game's.
     VirtualProtect(game_at(TABLE_RVA), 0x340, PAGE_READONLY, &old);
     g_renderer.table = game_slot_at(0);
@@ -132,6 +159,9 @@ typedef void (__fastcall *end_frame_t)(game_renderer*, void*, game_viewport*, in
 typedef void (__fastcall *resize_t)(game_renderer*, void*, game_viewport*, UINT, UINT, int);
 typedef void** (__fastcall *make_shader_t)(game_renderer*, void*, void**, const game_bytes*);
 typedef void** (__fastcall *make_state_t)(game_renderer*, void*, void**, const game_declaration*, void*, void*, void*, void*, void*, void*);
+typedef void (__fastcall *set_state_t)(game_renderer*, void*, void*);
+typedef void (__fastcall *game_draw_t)(game_renderer*, void*, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT);
+typedef void (__fastcall *game_draw_up_t)(game_renderer*, void*, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT);
 #define GAME(type, offset) ((type)g_renderer.table[(offset) / 4])
 
 static void* make_shader(UINT offset, const void* code, SIZE_T size)

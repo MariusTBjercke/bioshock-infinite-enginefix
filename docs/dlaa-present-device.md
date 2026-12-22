@@ -1,7 +1,7 @@
 # Present, device and shaders in the game's renderer
 
 Where the game's Direct3D 11 renderer keeps its device and swap chain, and which functions end a frame,
-resize and make shaders. Used by `dlaa/game/d3d_hooks.c`. All addresses are RVAs in Steam build 26635214
+resize, make shaders and draw. Used by `dlaa/game/d3d_hooks.c` and `insert_point.c`. All addresses are RVAs in Steam build 26635214
 (TimeDateStamp `6AF67D46`, SizeOfImage `0x14BB000`), read from the exe's code; the renderer's table is
 described in [dlaa-view-matrices.md](dlaa-view-matrices.md), section 4.
 
@@ -57,6 +57,31 @@ All are `__thiscall` with the renderer in `ecx`.
   plus 4; for a vertex shader it is an object that begins with the pointer to the shader. The input layout
   is at handle `+0x2C` of the shader state. A vertex declaration is up to 16 `D3D11_INPUT_ELEMENT_DESC` and
   a count at `+0x1C0`.
+
+## Shader state and drawing: the insert point
+
+Hooked only with `[roundtrip] enabled=1`. Each is a slot in the same table, and the table is the only reference to
+the function.
+
+| Slot | RVA | Function | First bytes |
+|---|---|---|---|
+| `+0x134` | `0x650CA0` | Set shader state (state), `ret 4` | `53 55 56 8B 74 24 10 57` |
+| `+0x1FC` | `0x6471E0` | Draw indexed (index buffer, type, ... 9 arguments), `ret 24h` | `53 55 56 8B 74 24 10 8B` |
+| `+0x218` | `0x6472C0` | Draw indexed from memory (type, ... 8 arguments), `ret 20h` | `83 EC 0C 53 55 8B 6C 24` |
+
+- **State object** (the argument minus 8): input layout `+0x34`, vertex shader `+0x38`, pixel shader `+0x3C`, then hull,
+  domain and geometry shader. The function hands them straight to the context.
+- **`+0x1FC` and `+0x218` hold the renderer's only calls of `DrawIndexed`** (`0x6472AA`, `0x6473E1`). `+0x200` (`0x6473F0`)
+  only jumps to slot `+0x1FC`. The draw before the bloom picture is `DrawIndexed n=6 start=0 base=0`, which fits the one
+  from memory; the traces do not tell, so both are hooked and the log names the one.
+- **Textures are bound before the draw function is called.** The functions that set them call the context at once
+  (for example slot `+0x144`, call at `0x652398`). What waits for the draw is only constants (`0x6438D0`), index buffer,
+  topology, and for `+0x218` the vertex buffer.
+- So the first hook compares the pixel shader's hash, and the draw hooks look at one variable. The bytecode of
+  `554103251cc8923d` has `FilterTexture` in slot 0 and `SceneDepthTexture` in slot 1.
+
+The other way would have been our own function table on the context in every frame. It costs something at every draw
+and has to come off before Present each time. This way does not touch the context at all.
 
 The renderer code (`0x641000` to `0x655000`) has no call of `CreateDeferredContext`.
 

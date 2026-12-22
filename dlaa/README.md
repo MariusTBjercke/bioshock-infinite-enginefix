@@ -1,15 +1,18 @@
 # DLAA / DLSS helper (experiment)
 
 The game is a 32-bit process and NVIDIA's DLSS runtime is 64-bit only. This helper runs DLSS in a
-64-bit process and shares textures and fences with the game. The game side (`game/`) only traces one
-frame so far, see [Frame trace](#frame-trace).
+64-bit process and shares textures and fences with the game. The game side (`game/`) can trace one frame
+([Frame trace](#frame-trace)) and send every frame through the helper and back ([Round trip](#round-trip)).
+The helper only copies the picture so far; there is no DLSS in the game yet.
 
-**Origin.** Everything outside `game/`, `tools/` and `tests/game_standin.c` comes from the `dlss5/` folder of
+**Origin.** Everything outside `game/` and `tools/`, apart from the stand-in game in `tests/`, comes from the `dlss5/` folder of
 [xob0t/dsf-enhanced](https://github.com/xob0t/dsf-enhanced) at commit `47316b2` (MIT, see
 `LICENSE.dsf-enhanced`). Changed here:
 
 - Protocol version 3: the output may be larger than the input (DLSS Quality, Balanced,
   Performance), with a quality mode, and a flag for display-encoded (LDR) colour.
+- `--copy-only` for the helper: no NVIDIA file needed, takes only frames with the bypass flag, works on
+  every adapter.
 - `tests/bench_client.cpp` (new): a 32-bit stand-in that measures time and address space, and
   with `--check` compares the picture with a supersampled reference.
 
@@ -42,7 +45,7 @@ game draws in one frame, to find scene colour, depth, the matrices and the start
 powershell -ExecutionPolicy Bypass -File dlaa\build-game.ps1 -Test
 ```
 
-This needs no DLSS SDK. Copy `bioshock_infinite_dlaa.asi` and `.ini` from `dlaa\build\game` to the plugin
+The plugin needs no DLSS SDK; `-Test` also needs the helper from `dlaa\build.ps1`. Copy `bioshock_infinite_dlaa.asi` and `.ini` from `dlaa\build\game` to the plugin
 folder while the game is closed. In the game, **Scroll Lock** writes a frame to `dlaa-trace\<time>` there
 (`[trace] key`). The log `bioshock_infinite_dlaa.log` says when it is finished, or why it was refused.
 
@@ -65,6 +68,56 @@ that an endless loop at the start of the game. Why, and what is where in the exe
 [docs/dlaa-present-device.md](../docs/dlaa-present-device.md) and the comment at the top of
 `game/d3d_hooks.c`.
 
+## Round trip
+
+With `[roundtrip] enabled=1` in the ini, every frame goes to the 64-bit helper and comes back unchanged. This
+tests everything around DLSS: finding the place, the shared textures, the waiting, and what happens when
+something goes wrong.
+
+Install, with the game closed, in the plugin folder (`<game>\Binaries\Win32\scripts`):
+
+| File | From |
+|---|---|
+| `bioshock_infinite_dlaa.asi`, `bioshock_infinite_dlaa.ini` | `dlaa\build\game` |
+| `dlaa\dsf-dlss5-helper.exe` | `dlaa\build\x64` |
+
+**One frame.** Right before the first draw with pixel shader `554103251cc8923d` ([why there](../docs/dlaa-frame.md),
+[how it is hooked](../docs/dlaa-present-device.md)):
+
+1. Copy scene colour (slot 0) and depth (slot 1) to shared textures, signal fence "in", flush.
+2. Tell the helper over the pipe, and wait for its answer, at most `timeout_ms` (500 ms for the first frame).
+3. The answer means that the helper's work is finished. Only then copy the result into the scene colour.
+
+Only copies and fence calls are used, so the context's state stays as it was (a predicate is taken off and put
+back). No reference to a texture of the game is held between frames.
+
+**When it goes wrong**, the frame keeps the game's own picture, because the one copy in step 3 never happens. The
+log says why, once for each reason.
+
+| What | Then |
+|---|---|
+| Timeout, dead helper, error from the helper, fence trouble | The helper is stopped and everything shared is thrown away, so a late result reaches nobody. New try after `retry_seconds`, three times; then off |
+| New size or new device | New session after half a second; does not count as a failure |
+| No helper file, too little address space, the game's device lost, no shared fences, exception | Off |
+| Textures at the insert point are not what we expect | That frame is left alone |
+
+"Off" lasts until the key (Pause) is pressed. The key also switches the round trip off and on while playing; the helper
+stays then, so that the two can be compared at once. The helper ends with the game: it watches the game's process,
+the pipe closes, and it is in a job that Windows ends.
+
+**Log.** `insert point: found`, `helper: started`, `roundtrip: ready`, `the first frame came back`, then a line after about
+10 s and every minute with the median, 99% and worst wait. The trace key also compares the picture before and after,
+and the depth, in the frame after the trace: `compare: picture before and after: 0 of 8294400 pixels differ`.
+
+**The wait is more than the helper's work.** The game's thread waits until the graphics card has drawn the frame so
+far, so the two no longer work side by side. When the card is the limit, expect waits much longer than the 2 to 3 ms
+of the bench, and compare the frame rate with the key.
+
+**Next** (`game/roundtrip.c`, `send_frame`): the motion texture is already shared; motion vectors, jitter and the reset
+flag go where the comment is, and `--copy-only` and the bypass flag go away.
+
+## Tests of the game plugin
+
 The test draws with Windows' software renderer. `-Hardware` uses the graphics card; never while a game
 is running, a faulty draw resets the driver for every program.
 
@@ -72,3 +125,14 @@ The stand-in has the game's function table and the start of its functions at the
 the test loads the same `.asi` that is installed. Each scenario runs in a process of its own, among them
 the loop with Steam's overlay: `old` shows that a hook in the Present slot still fills the stack, `overlay`
 that the plugin now works with the same overlay.
+
+The `rt` scenarios use the real helper, with `--copy-only`, on the software renderer. They freeze it, kill it and
+end the game under it. Not covered there: the graphics card and its driver, Steam's own overlay, Advanced
+Configurator, and the time things take. With the game closed, run on the card, in this order:
+
+```powershell
+dlaa\build\game-test\BioShockInfinite.exe rt hardware
+dlaa\build\game-test\BioShockInfinite.exe rt-large hardware
+```
+
+`rt-large` is 600 frames at 3840x2160 and prints the waits and the address space used.

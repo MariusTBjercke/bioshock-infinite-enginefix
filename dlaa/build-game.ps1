@@ -46,5 +46,10 @@ New-Item -ItemType Directory -Force -Path $testDir | Out-Null
 $exe = Join-Path $testDir "BioShockInfinite.exe"
 Invoke-Cl "game_standin" @((Join-Path $root "tests\game_standin.c")) @() "/LARGEADDRESSAWARE d3d11.lib dxgi.lib dxguid.lib d3dcompiler.lib user32.lib /OUT:`"$exe`""
 Copy-Item -LiteralPath $asi -Destination $testDir -Force
+# The round trip is tested with the real helper, which copies without any NVIDIA file.
+$helper = Join-Path $root "build\x64\dsf-dlss5-helper.exe"
+if (-not (Test-Path -LiteralPath $helper)) { throw "The helper is missing; run dlaa\build.ps1 first." }
+New-Item -ItemType Directory -Force -Path (Join-Path $testDir "dlaa") | Out-Null
+Copy-Item -LiteralPath $helper -Destination (Join-Path $testDir "dlaa") -Force
 if ($Hardware) { & $exe hardware } else { & $exe }
 if ($LASTEXITCODE -ne 0) { throw "The stand-in test failed." }

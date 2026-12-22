@@ -4,7 +4,10 @@
 //
 //   dsf-dlss5-helper.exe --game-pid <pid> [--game-process <inherited handle>]
 //                        [--runtime <dir with nvngx_dlssnr.dll and/or nvngx_dlss.dll>] [--log <file>]
-//                        [--verbose-ngx] [--allow-runtime-sha256 <hash>]...
+//                        [--verbose-ngx] [--allow-runtime-sha256 <hash>]... [--copy-only]
+//
+// --copy-only runs without any NVIDIA file: it answers as if DLAA were there, but takes only
+// frames with DSF_DLSS5_FRAME_BYPASS. It works on every adapter, also on Windows' software one.
 //
 // Protocol and conventions: include/dsf_dlss5_protocol.h. The runtime folder defaults to
 // the folder of this executable.
@@ -41,6 +44,7 @@ struct Args {
   std::wstring logPath;
   std::vector<std::string> allowedSha256;
   bool verboseNgx = false;
+  bool copyOnly = false;
 };
 
 std::wstring ExeDir() {
@@ -59,6 +63,7 @@ bool ParseArgs(int argc, wchar_t** argv, Args* a) {
     else if (arg == L"--runtime") a->runtimeDir = next();
     else if (arg == L"--log") a->logPath = next();
     else if (arg == L"--verbose-ngx") a->verboseNgx = true;
+    else if (arg == L"--copy-only") a->copyOnly = true;
     else if (arg == L"--allow-runtime-sha256") a->allowedSha256.push_back(Narrow(next()));
     else return false;
   }
@@ -101,6 +106,19 @@ class Session {
       return;
     }
     helloSeen_ = true;
+    if (args_.copyOnly) {
+      std::string gpuError;
+      if (!gpu_.Create({in.adapter_luid_low, in.adapter_luid_high}, &gpuError)) {
+        Reply(out, DSF_DLSS5_ERR_DEVICE, "D3D12: " + gpuError);
+        return;
+      }
+      Log("adapter %ls (client api %u), copies only", gpu_.AdapterName().c_str(), in.client_api);
+      available_[DSF_DLSS5_FEATURE_DLAA] = true;
+      out->features = DSF_DLSS5_FEATURE_BIT(DSF_DLSS5_FEATURE_DLAA);
+      ready_ = true;
+      Reply(out, DSF_DLSS5_OK, "copies only, no DLSS");
+      return;
+    }
     // Each feature needs its own DLL; either may be missing. Neither: nothing to run.
     std::string nrError, srError;
     const bool nrRuntime = VerifyRuntime(kDlssnrRuntime, &nrRuntime_, &nrError);
@@ -256,7 +274,7 @@ class Session {
     out->fence_out = remoteOut;
 
     ID3D12GraphicsCommandList* list = gpu_.Begin();
-    const bool created = dlaa ? sr_.CreateFeature(list, s.width, s.height, in.preset, s.outWidth, s.outHeight, in.quality,
+    const bool created = args_.copyOnly ? true : dlaa ? sr_.CreateFeature(list, s.width, s.height, in.preset, s.outWidth, s.outHeight, in.quality,
                                                    (in.flags & DSF_DLSS5_CONFIG_LDR) != 0) : nr_.CreateFeature(list, s.width, s.height, in.preset);
     if (!created || !gpu_.SubmitAndWait()) {
       out->ngx_result = 0;
@@ -306,6 +324,13 @@ class Session {
       out->status = DSF_DLSS5_ERR_RESOURCES;
       Log("frame %llu: BYPASS needs Color and Output in the same format", static_cast<unsigned long long>(in.frame));
       // Nothing was queued, but a game that already queued Wait(fence_out, n) must not stall.
+      SignalOut(st, in.frame);
+      st.lastFrame = in.frame;
+      return;
+    }
+    if (args_.copyOnly && !bypass) {
+      out->status = DSF_DLSS5_ERR_RUNTIME;
+      Log("frame %llu: started with --copy-only, there is no DLSS", static_cast<unsigned long long>(in.frame));
       SignalOut(st, in.frame);
       st.lastFrame = in.frame;
       return;
@@ -546,7 +571,7 @@ int wmain(int argc, wchar_t** argv) {
   if (!ParseArgs(argc, argv, &args)) {
     std::fprintf(stderr,
                  "usage: dsf-dlss5-helper.exe --game-pid <pid> [--game-process <handle>] [--runtime <dir>] [--log <file>]"
-                 " [--allow-runtime-sha256 <hash>]\n");
+                 " [--allow-runtime-sha256 <hash>] [--copy-only]\n");
     return 2;
   }
   OpenLogFile(args.logPath.c_str());

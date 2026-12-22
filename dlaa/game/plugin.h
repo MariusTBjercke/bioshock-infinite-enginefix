@@ -14,6 +14,12 @@ typedef struct {
     int pictures_max;    // [trace] pictures_max
     int constants_draws; // [trace] constants_draws
     int min_free_mb;     // [trace] min_free_mb
+    int rt_enabled;      // [roundtrip] enabled
+    int rt_key;          // [roundtrip] key
+    int rt_timeout_ms;   // [roundtrip] timeout_ms
+    int rt_min_free_mb;  // [roundtrip] min_free_mb
+    int rt_retry_seconds;   // [roundtrip] retry_seconds
+    uint64_t rt_shader;  // [roundtrip] shader
 } config;
 
 extern config g_cfg;

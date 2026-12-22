@@ -1,0 +1,147 @@
+// Three more slots in the function table of the game's renderer (docs/dlaa-present-device.md):
+// setting a shader state, and the two functions that draw indexed triangles. They are only hooked
+// with [roundtrip] enabled=1.
+//
+// The first one sees which pixel shader comes next, without asking Direct3D. The draw functions
+// look at one variable. At that moment the game has bound the textures: it does that at once when
+// they are set, and only constants wait for the draw. As with the other hooks, no overlay and no
+// other mod knows this table, and the context keeps its own.
+
+#include "insert_point.h"
+#include "game_build.h"
+#include "roundtrip.h"
+#include "shader_store.h"
+#include <d3d11.h>
+#include <string.h>
+
+#pragma warning(disable: 4054)   // function pointers as void*
+
+typedef struct {
+    char unknown[0x48];
+    ID3D11Device* device;
+    ID3D11DeviceContext* context;
+} renderer;
+
+typedef void (__fastcall *set_state_t)(renderer*, void*, char* state);
+typedef void (__fastcall *draw_t)(renderer*, void*, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i);
+typedef void (__fastcall *draw_up_t)(renderer*, void*, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h);
+static set_state_t o_set_state;
+static draw_t o_draw;
+static draw_up_t o_draw_up;
+
+static void* g_next;           // the pixel shader above is set and has not drawn yet
+static int g_done;             // this frame has had its draw
+static UINT g_width, g_height;
+
+// ---- the textures -------------------------------------------------------
+
+static ID3D11Texture2D* texture_of(ID3D11ShaderResourceView* v, D3D11_TEXTURE2D_DESC* d)
+{
+    ID3D11Resource* r = NULL;
+    ID3D11Texture2D* t = NULL;
+    if (!v) return NULL;
+    ID3D11ShaderResourceView_GetResource(v, &r);
+    if (r) {
+        ID3D11Resource_QueryInterface(r, &IID_ID3D11Texture2D, (void**)&t);
+        ID3D11Resource_Release(r);
+    }
+    if (t) ID3D11Texture2D_GetDesc(t, d);
+    return t;
+}
+
+static int is_plain(const D3D11_TEXTURE2D_DESC* d, DXGI_FORMAT format)
+{
+    return d->Format == format && d->Width == g_width && d->Height == g_height && d->MipLevels == 1 &&
+           d->ArraySize == 1 && d->SampleDesc.Count == 1 && d->Usage == D3D11_USAGE_DEFAULT;
+}
+
+// The bytecode behind the hash (554103251cc8923d) reads the scene from slot 0 and depth from slot 1.
+// The other slots hold leftovers of earlier draws, so nothing else is looked at.
+static void scene_ready(renderer* r, void* shader, const char* draw)
+{
+    static int told;
+    ID3D11DeviceContext* c = r->context;
+    ID3D11ShaderResourceView* view[2] = { NULL, NULL };
+    ID3D11PixelShader* bound = NULL;
+    D3D11_TEXTURE2D_DESC color = { 0 }, depth = { 0 };
+    scene_inputs in = { 0 };
+    if (!c || !r->device || !g_width) return;
+    ID3D11DeviceContext_PSGetShader(c, &bound, NULL, NULL);
+    if (bound) ID3D11PixelShader_Release(bound);   // compared only
+    if ((void*)bound != shader) { roundtrip_note("another program has replaced the pixel shader at the insert point"); return; }
+
+    ID3D11DeviceContext_PSGetShaderResources(c, 0, 2, view);
+    in.device = r->device;
+    in.context = c;
+    in.width = g_width;
+    in.height = g_height;
+    in.color = texture_of(view[0], &color);
+    in.depth = texture_of(view[1], &depth);
+    if (!told) {
+        told = 1;
+        logf_("insert point: found in %s; slot 0 %ux%u format %u bind 0x%X misc 0x%X, slot 1 %ux%u format %u bind 0x%X misc 0x%X, "
+              "back buffer %ux%u", draw, color.Width, color.Height, color.Format, color.BindFlags, color.MiscFlags,
+              depth.Width, depth.Height, depth.Format, depth.BindFlags, depth.MiscFlags, g_width, g_height);
+    }
+    if (!in.color || !is_plain(&color, DXGI_FORMAT_R16G16B16A16_FLOAT))
+        roundtrip_note("the scene colour does not have the expected size or format");
+    else if (!in.depth || !is_plain(&depth, DXGI_FORMAT_R32_FLOAT))
+        roundtrip_note("the depth copy does not have the expected size or format");
+    else roundtrip_frame(&in);
+    if (in.color) ID3D11Texture2D_Release(in.color);
+    if (in.depth) ID3D11Texture2D_Release(in.depth);
+    if (view[0]) ID3D11ShaderResourceView_Release(view[0]);
+    if (view[1]) ID3D11ShaderResourceView_Release(view[1]);
+}
+
+static void before_draw(renderer* r, const char* draw)
+{
+    void* shader = g_next;
+    g_next = NULL;
+    g_done = 1;
+    __try { scene_ready(r, shader, draw); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_note("an exception at the insert point"); }
+}
+
+// ---- hooks --------------------------------------------------------------
+
+// The state object is the argument minus 8, its pixel shader is at + 0x3C.
+static void __fastcall set_state(renderer* r, void* edx, char* state)
+{
+    void* shader = NULL;
+    if (state && !g_done && roundtrip_wanted()) {
+        shader = *(void**)(state - 8 + 0x3C);
+        if (shader && shaders_hash(shader) != g_cfg.rt_shader) shader = NULL;
+    }
+    g_next = shader;
+    o_set_state(r, edx, state);
+}
+
+static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i)
+{
+    if (g_next) before_draw(r, "DrawIndexedPrimitive");
+    o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+}
+
+static void __fastcall draw_up(renderer* r, void* edx, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h)
+{
+    if (g_next) before_draw(r, "DrawIndexedPrimitiveUP");
+    o_draw_up(r, edx, a, b, c, d, e, f, g, h);
+}
+
+void insert_point_frame_end(UINT width, UINT height)
+{
+    g_next = NULL;
+    g_done = 0;
+    g_width = width;
+    g_height = height;
+}
+
+#define TABLE 0xF6B7DC
+static const game_slot k_slots[] = {
+    { "set shader state", TABLE + 0x134, 0x650CA0, 8, { 0x53, 0x55, 0x56, 0x8B, 0x74, 0x24, 0x10, 0x57 }, (void*)set_state, (void**)&o_set_state },
+    { "draw indexed", TABLE + 0x1FC, 0x6471E0, 8, { 0x53, 0x55, 0x56, 0x8B, 0x74, 0x24, 0x10, 0x8B }, (void*)draw, (void**)&o_draw },
+    { "draw indexed from memory", TABLE + 0x218, 0x6472C0, 8, { 0x83, 0xEC, 0x0C, 0x53, 0x55, 0x8B, 0x6C, 0x24 }, (void*)draw_up, (void**)&o_draw_up },
+};
+
+int insert_point_install(void) { return game_slots_patch(k_slots, sizeof k_slots / sizeof k_slots[0]); }

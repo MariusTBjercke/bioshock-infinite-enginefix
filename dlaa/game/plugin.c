@@ -1,7 +1,7 @@
 // BioShock Infinite DLAA experiment - an .asi plugin for BioShock Infinite: Legacy Edition (x86).
 //
-// For now it only looks: it hooks the game's renderer (d3d_hooks.c) and writes down one frame when a key
-// is pressed (trace.c). It never writes to game files or saves, only to its own log and to the
+// It hooks the game's renderer (d3d_hooks.c), writes down one frame when a key is pressed (trace.c) and,
+// with [roundtrip] enabled=1, sends every frame through a 64-bit helper (roundtrip.c). It never writes to game files or saves, only to its own log and to the
 // dlaa-trace folder next to it. It does nothing in another program, in another build of the game
 // or when the game does not use Direct3D 11.
 
@@ -57,6 +57,13 @@ static int ini_key(const char* sec, const char* key, const char* def)
     return v > 0 && v < 255 ? v : 0;
 }
 
+static uint64_t ini_hash(const char* sec, const char* key, const char* def)
+{
+    char text[32];
+    GetPrivateProfileStringA(sec, key, def, text, sizeof text, g_ini);
+    return _strtoui64(text, NULL, 16);
+}
+
 static int host_is_game(void)
 {
     char exe[MAX_PATH];
@@ -97,6 +104,16 @@ static void attach(HINSTANCE inst)
     g_cfg.pictures_max = ini_int("trace", "pictures_max", 60, 0, 1000);
     g_cfg.constants_draws = ini_int("trace", "constants_draws", 24, 0, 1000);
     g_cfg.min_free_mb = ini_int("trace", "min_free_mb", 300, 0, 4000);
+    g_cfg.rt_enabled = ini_int("roundtrip", "enabled", 0, 0, 1);
+    g_cfg.rt_key = ini_key("roundtrip", "key", "0x13");
+    g_cfg.rt_timeout_ms = ini_int("roundtrip", "timeout_ms", 100, 5, 1000);
+    g_cfg.rt_min_free_mb = ini_int("roundtrip", "min_free_mb", 400, 0, 4000);
+    g_cfg.rt_retry_seconds = ini_int("roundtrip", "retry_seconds", 10, 1, 600);
+    g_cfg.rt_shader = ini_hash("roundtrip", "shader", "554103251cc8923d");
+    if (g_cfg.rt_enabled && !ini_int("roundtrip", "bypass", 1, 0, 1)) {
+        logf_("roundtrip: bypass=0 needs motion vectors and jitter, which are not there yet - it stays off");
+        g_cfg.rt_enabled = 0;
+    }
     logf_("config: key=0x%02X frames=%d pictures=%d picture_width=%d pictures_max=%d "
           "constants_draws=%d min_free_mb=%d", g_cfg.key, g_cfg.frames,
           g_cfg.pictures, g_cfg.picture_width, g_cfg.pictures_max, g_cfg.constants_draws,
