@@ -1,5 +1,11 @@
 # Changelog
 
+## Not released yet
+
+**Engine Fix**
+
+- Quick save: when a save or load is refused, a short text on screen says so. Before, there was only a sound.
+
 ## 0.1.1 (2026-12-22)
 
 **DLSS**

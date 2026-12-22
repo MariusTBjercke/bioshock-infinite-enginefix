@@ -21,7 +21,7 @@ handles a waiting save or load first thing in that function, so the keys are rea
   the game. When none was ever kept for this slot, it calls the player controller's "load the
   newest checkpoint" (`0xA5CC40`), and the log says so.
 
-A save is refused, with a Windows sound and a log line, when:
+A save is refused, with a Windows sound, a text on screen and a log line, when:
 
 - the game is saving, loading or still writing
 - there is no player, or it is not the kind of game level scripts save in (the main menu)
@@ -103,6 +103,14 @@ save, the text field gets our text through the game's own function. When another
 ours is still on screen, the game does not set the text again, so the plugin puts the game's back.
 No game file, movie or language entry is changed.
 
+When a save or load is refused, or a save could not be kept, the same place shows `CANNOT SAVE NOW`,
+`CANNOT LOAD NOW` or `QUICK SAVE FAILED` for three seconds, in the same languages. The reason is in
+the log. The plugin calls the game's own "show" (`0x8DB100`) and puts its text in. Afterwards the
+game's own function that looks at what is going on (`0x8DB1D0`) hides it, or shows the text of a
+save that started meanwhile. A text of the game is never replaced by a notice. The indicator is
+deleted at a level change, so its destructor (`0x8D8480`, vtable slot `0xFD8150`) is redirected to
+forget it.
+
 ## Backups
 
 The game keeps two `.sav` files and replaces the one with the same name first, so a quick save
@@ -137,6 +145,8 @@ Outside the game, the same day:
   damaged, the copy cannot be written, the old copy cannot be deleted, a damaged kept file.
 - The check accepts all 30 real checkpoint files at hand (`.sav` and `.bkm`, old and new game version).
 - The addresses and the first bytes of each function were compared with the exe.
+
+The notices (2026-12-22): built and the addresses compared with the exe. Not seen in the game yet.
 
 Not tested: a DLC.
 
