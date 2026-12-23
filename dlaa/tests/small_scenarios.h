@@ -16,7 +16,7 @@ static struct {
     ID3D11ShaderResourceView *cube, *flat;
     int depth_whole;                       // between the insert point and tone mapping
     int no_insert_point, other_function, no_depth, other_matrix;
-    game_state distort, lens, shafts_like;              // the game's shaders that apply distortion and read the scene beside its place, as the rifle's lens does
+    game_state distort, lens, shafts_like, ssao_like;              // the game's shaders that apply distortion and read the scene beside its place, as the rifle's lens does
     ID3D11VertexShader* corner_vs;
     game_state rays;                       // the first pass of the light shafts
     int ray, ray_ours;                     // draw with it; the shader was not the game's
@@ -27,8 +27,9 @@ static struct {
     int tears;                             // draw with it
     char* occlusion;                       // the handle of the game's ambient occlusion
     double occlusion_off;                  // how far its places in the view are off
+    double occlusion_far;                  // how many pixels away it looks
     double ray_off;                        // how far its direction into the world is off
-    int bend, bend_ours;                   // draw with 1: distort, 2: lens, 3: shafts_like; the shader was not the game's
+    int bend, bend_ours;                   // draw with 1: distort, 2: lens, 3: shafts_like, 4: ssao_like; the shader was not the game's
     double moved[2];                       // how far the picture moved, 1 is its whole width or height
     double off;                  // worst difference in the colour, away from the edges
 } sm;
@@ -65,6 +66,8 @@ static const char k_distort[] =
     "  float2 clip = at / SceneColorRect.zw * float2(2, -2) + float2(-1, 1); float2 own = clip * ScreenPositionScaleBias.xy + ScreenPositionScaleBias.wz;\n"
     "  return float4(SceneColorTexture.Sample(S, own + m.xy * 0.08).rgb, 0); }\n"
     "float4 shafts_like(float2 at : TEXCOORD0) : SV_Target { return float4(SceneColorTexture.Sample(S, at).rgb, MinZ_MaxZRatio.x); }\n"
+    "float4 ssao_like(float2 at : TEXCOORD0) : SV_Target { float4 m = AccumulatedDistortionTexture.Sample(A, at) * 2 - 1;\n"
+    "  return float4(SceneColorTexture.Sample(S, at + m.xy * 0.1 + m.zw * 0.02).rgb, 0); }\n"
     "void vs(uint i : SV_VertexID, out float2 at : TEXCOORD0, out float4 p : SV_Position)\n"
     "{ float2 c = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0); at = c * SceneColorRect.zw; p = float4(c.x * 2 - 1, 1 - c.y * 2, 0, 1); }\n";
 
@@ -132,10 +135,10 @@ static void tear(scene* s, int w, int h)
     DROP(b[0]); DROP(b[2]); DROP(old_b[0]); DROP(old_b[1]); DROP(old_b[2]); DROP(old_view); DROP(old_sampler); DROP(old_state); DROP(sampler); DROP(target);
 }
 
-// The game's ambient occlusion works out where a pixel is in the view with place * 2 - 1.
+// The game's ambient occlusion works out where a pixel is in the view with place * 2 - 1, and looks some pixels away: 6 * a sine.
 static const char k_occlusion[] =
     "cbuffer C : register(b0) { float4 Size; }; RWTexture2D<float4> To : register(u0);\n"
-    "[numthreads(32, 32, 1)] void cs(uint2 id : SV_DispatchThreadID) { To[id] = float4((id + 0.5) * Size.zw * 2 - 1, 0, 1); }\n";
+    "[numthreads(32, 32, 1)] void cs(uint2 id : SV_DispatchThreadID) { To[id] = float4((id + 0.5) * Size.zw * 2 - 1, sin(Size.x * Size.z * 1.5707963) * 6, 1); }\n";
 
 static ID3DBlob* occlusion_code(void)
 {
@@ -170,6 +173,7 @@ static void occlude(scene* s, int w, int h)
         int px = w * i / 8, py = h * (8 - i) / 8;
         const unsigned short* c = (const unsigned short*)((const char*)m.pData + py * m.RowPitch) + px * 4;
         sm.occlusion_off = max(sm.occlusion_off, fabs(from_half(c[0]) - (2 * (px + 0.5) / w - 1)));
+        sm.occlusion_far = from_half(c[2]);
         sm.occlusion_off = max(sm.occlusion_off, fabs(from_half(c[1]) - (2 * (py + 0.5) / h - 1)));
     }
     ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
@@ -263,7 +267,7 @@ static void bend(scene* s, int w, int h)
     ID3D11PixelShader* ps;
     D3D11_MAPPED_SUBRESOURCE m;
     UINT n = 1;
-    game_state* use = sm.bend == 3 ? &sm.shafts_like : sm.bend == 2 ? &sm.lens : &sm.distort;
+    game_state* use = sm.bend == 4 ? &sm.ssao_like : sm.bend == 3 ? &sm.shafts_like : sm.bend == 2 ? &sm.lens : &sm.distort;
     const unsigned short* c;
     rect[2] = (float)w / s->w; rect[3] = (float)h / s->h;
     b = buffer(s, 16, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, rect);
@@ -468,8 +472,8 @@ static unsigned long long hash_of(ID3DBlob* b)
 
 static void small_ini(int bypass, const char* dlaa)
 {
-    char text[256];
-    sprintf_s(text, sizeof text, "light_shafts_shader=%016llx\ndistortion_shader=%016llx\nlight_shafts_vertex_shader=%016llx\nocclusion_shader=%016llx\n%s", hash_of(compile("psTone", "ps_5_0")), hash_of(distort_code("ps", "ps_5_0")), hash_of(rays_code("vs", "vs_5_0")), hash_of(occlusion_code()), dlaa);
+    char text[320];
+    sprintf_s(text, sizeof text, "occlusion_shader_3=%016llx\nlight_shafts_shader=%016llx\ndistortion_shader=%016llx\nlight_shafts_vertex_shader=%016llx\nocclusion_shader=%016llx\n%s", hash_of(distort_code("ssao_like", "ps_5_0")), hash_of(compile("psTone", "ps_5_0")), hash_of(distort_code("ps", "ps_5_0")), hash_of(rays_code("vs", "vs_5_0")), hash_of(occlusion_code()), dlaa);
     cam_ini(bypass, text);
 }
 
@@ -541,7 +545,7 @@ static void small_open(scene* s, UINT w, UINT h)
     sm.tone.vs = s->vsQuad;
     sm.tone.ps = s->psTone;
     {
-        ID3DBlob *v = distort_code("vs", "vs_5_0"), *p = distort_code("ps", "ps_5_0"), *l = distort_code("lens", "ps_5_0"), *k = distort_code("shafts_like", "ps_5_0");
+        ID3DBlob *v = distort_code("vs", "vs_5_0"), *p = distort_code("ps", "ps_5_0"), *l = distort_code("lens", "ps_5_0"), *k = distort_code("shafts_like", "ps_5_0"), *o = distort_code("ssao_like", "ps_5_0");
         ID3DBlob *tv = tear_code("vs", "vs_5_0"), *tp = tear_code("ps", "ps_5_0");
         static const D3D11_INPUT_ELEMENT_DESC k_quad[] = { { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
         ID3DBlob *rv = rays_code("vs", "vs_5_0"), *rp = rays_code("ps", "ps_5_0");
@@ -573,6 +577,9 @@ static void small_open(scene* s, UINT w, UINT h)
         sm.lens.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(l)) - 4);
         ID3D10Blob_Release(v); ID3D10Blob_Release(p); ID3D10Blob_Release(l);
         sm.shafts_like.vs = sm.corner_vs;
+        sm.ssao_like.vs = sm.corner_vs;
+        sm.ssao_like.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(o)) - 4);
+        ID3D10Blob_Release(o);
         sm.shafts_like.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(k)) - 4);
         ID3D10Blob_Release(k);
     }
@@ -586,7 +593,7 @@ static void small_close(scene* s)
     int i;
     rt_switch(2);
     for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
-    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout); DROP(sm.tear.vs); DROP(sm.tear.ps); DROP(sm.noise); if (sm.occlusion) IUnknown_Release((IUnknown*)(sm.occlusion - 4)); sm.occlusion = NULL;
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.ssao_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout); DROP(sm.tear.vs); DROP(sm.tear.ps); DROP(sm.noise); if (sm.occlusion) IUnknown_Release((IUnknown*)(sm.occlusion - 4)); sm.occlusion = NULL;
     cam_close(s);
 }
 
@@ -628,7 +635,7 @@ static int small_plain(void)
     a = next_shot(e);
     sm.bend = sm.ray = 1;
     hud = small_frame(&s, a);
-    check("ambient occlusion at full size: the game's shader has the right places in the view", sm.occlusion_off < 0.002);
+    check("ambient occlusion at full size: the game's shader has the right places in the view, 6 pixels away", sm.occlusion_off < 0.002 && fabs(sm.occlusion_far - 6) < 0.01);
     check("light shafts at full size: the game's shader has the right directions", !sm.ray_ours && sm.ray_off < 0.002);
     check("distortion at full size: the game's shader moves the picture by 0.1 and -0.05", !sm.bend_ours && fabs(sm.moved[0] - 0.1) < 0.002 && fabs(sm.moved[1] + 0.05) < 0.002);
     a = next_shot(e);
@@ -665,9 +672,13 @@ static int small_plain(void)
     sm.bend = 3;
     small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
     check("a shader that names the constant but does not use it, as for the light shafts, is left alone", !sm.bend_ours && fabs(sm.moved[0]) < 0.002 && fabs(sm.moved[1]) < 0.002);
+    sm.bend = 4;
+    small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+    printf("        simple ambient occlusion looks %.4f and %.4f of the small picture away\n", sm.moved[0], sm.moved[1]);
+    check("simple ambient occlusion in a small scene: as far away as at full size", sm.bend_ours && fabs(sm.moved[0] + 0.04) < 0.002 && fabs(sm.moved[1] + 0.08) < 0.002);
     printf("        directions of the light shafts are off by %.4f\n", sm.ray_off);
-    printf("        places of the ambient occlusion are off by %.4f\n", sm.occlusion_off);
-    check("ambient occlusion in a small scene: the right places too", sm.occlusion_off < 0.002 && log_has("ambient occlusion") && !log_has("left as it is"));
+    printf("        places of the ambient occlusion are off by %.4f, it looks %.3f pixels away\n", sm.occlusion_off, sm.occlusion_far);
+    check("ambient occlusion in a small scene: the right places too, and 2/3 as many pixels away", sm.occlusion_off < 0.002 && fabs(sm.occlusion_far - (4 + 0.5 / 3)) < 0.01 && log_has("ambient occlusion") && !log_has("left as it is"));
     check("light shafts in a small scene: the same directions as at full size", sm.ray_ours && sm.ray_off < 0.002);
     sm.bend = sm.ray = 0;
     check("the same while the game's draws are predicated", all_whole());

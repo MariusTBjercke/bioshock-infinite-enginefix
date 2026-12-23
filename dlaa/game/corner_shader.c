@@ -392,13 +392,48 @@ void* corner_shader_code(const void* code, UINT size, UINT width, UINT height, U
     return out;
 }
 
-// HDAO works out where a pixel is in the view with place * 2 - 1, for the whole texture. In the corner the 2 has to be
-// 2 * full / small. It is written into the shader, twice in a row: (0, 0, 2, 2) or (2, 2, 0, 0).
+// The code of the shader's instructions, inside "p". NULL when there is none.
+static unsigned char* instructions_of(unsigned char* p, UINT size, UINT* count)
+{
+    UINT i, n;
+    for (i = 0; i < parts_of(p, size); i++) {
+        const unsigned char* d = part_at(p, size, i, &n);
+        if (!d || (memcmp(d, "SHEX", 4) && memcmp(d, "SHDR", 4)) || n < 12 || n % 4) continue;
+        *count = n / 4;
+        return (unsigned char*)d + 8;
+    }
+    return NULL;
+}
+
+// HDAO looks 2 to 10 pixels away, whatever the size of the picture: "part of a register * a whole number", the register
+// holds a sine or cosine. In a small scene that is too wide by full / small. Nothing else in the two shaders looks like that.
+static int shorten(unsigned char* code, UINT count, float small_)
+{
+    UINT at = 2, length;
+    int found = 0;
+    for (; at < count; at += length) {
+        const UINT op = rd32(code + at * 4);
+        unsigned char* number = code + (at + 6) * 4;
+        float v;
+        length = (op & 0x7FF) == OP_CUSTOM ? (at + 1 < count ? rd32(code + at * 4 + 4) : 0) : (op >> 24) & 127;
+        if (!length || length > count - at) return 0;
+        if ((op & 0x7FF) != OP_MUL || length != 7 || rd32(code + (at + 5) * 4) != 0x00004001u) continue;
+        memcpy(&v, number, sizeof v);
+        if (fabsf(v) < 2 || fabsf(v) > 12 || v != floorf(v)) continue;
+        v = v * small_ + (v < 0 ? -0.5f : 0.5f) * (1 - small_);   // the shader cuts to whole pixels, half of one on average
+        memcpy(number, &v, sizeof v);
+        found++;
+    }
+    return found;
+}
+
+// HDAO also works out where a pixel is in the view with place * 2 - 1, for the whole texture. In the corner the 2 has to
+// be 2 * full / small. It is written into the shader, twice in a row: (0, 0, 2, 2) or (2, 2, 0, 0).
 void* corner_occlusion_code(const void* code, UINT size, float grow_x, float grow_y)
 {
     static const float k_two[2][4] = { { 0, 0, 2, 2 }, { 2, 2, 0, 0 } };
     unsigned char* out;
-    UINT h[4], at;
+    UINT h[4], at, count;
     int found = 0, k;
     if (!parts_of((const unsigned char*)code, size)) return NULL;
     checksum((const unsigned char*)code, size, h);
@@ -415,7 +450,38 @@ void* corner_occlusion_code(const void* code, UINT size, float grow_x, float gro
             found++;
             break;
         }
-    if (!found) { free(out); return NULL; }
+    code = instructions_of(out, size, &count);
+    if (!found || !code || !shorten((unsigned char*)code, count, 1 / grow_y)) { free(out); return NULL; }
+    checksum(out, size, h);
+    memcpy(out + 4, h, sizeof h);
+    return out;
+}
+
+// SSAO (High and lower) looks around in parts of the whole texture, in directions from a small noise texture:
+// noise * 2 - 1. Shorter directions make it narrower on the screen and leave the depth it compares with as it is.
+void* corner_simple_occlusion_code(const void* code, UINT size, float grow_x, float grow_y)
+{
+    static const float k_two[4] = { 2, 2, 2, 2 }, k_one[4] = { -1, -1, -1, -1 };
+    unsigned char *out, *place = NULL;
+    UINT h[4], at;
+    int k;
+    if (!parts_of((const unsigned char*)code, size)) return NULL;
+    checksum((const unsigned char*)code, size, h);
+    if (memcmp(h, (const unsigned char*)code + 4, sizeof h)) return NULL;
+    out = (unsigned char*)malloc(size);
+    if (!out) return NULL;
+    memcpy(out, code, size);
+    for (at = 32; at + 40 <= size; at += 4) {
+        if (rd32(out + at) != FLOAT4 || memcmp(out + at + 4, k_two, 16) || rd32(out + at + 20) != FLOAT4 || memcmp(out + at + 24, k_one, 16)) continue;
+        if (place) { free(out); return NULL; }
+        place = out + at;
+    }
+    if (!place) { free(out); return NULL; }
+    for (k = 0; k < 4; k++) {           // x y and z w are two directions
+        float two = 2 / (k & 1 ? grow_y : grow_x), one = -two / 2;
+        memcpy(place + 4 + k * 4, &two, 4);
+        memcpy(place + 24 + k * 4, &one, 4);
+    }
     checksum(out, size, h);
     memcpy(out + 4, h, sizeof h);
     return out;

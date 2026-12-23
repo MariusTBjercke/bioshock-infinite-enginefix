@@ -38,7 +38,8 @@ scene does, and every fault found), `dlaa/README.md` (the modules).
 - `min(NaN, x)` is `x`, while a sampler treats NaN as 0.
 - A shader can name a constant without using it: look at the "used" flag, not at the name.
 - Mods draw too, after the game: what the plugin leaves in the game's textures is what they read.
-- Offsets of one pixel are right in the corner; offsets in parts of the picture are not.
+- Offsets of one pixel to a neighbour are right in the corner. A reach in pixels (ambient occlusion) or in parts of the
+  picture is not. Compare with a full-size picture: a small target has the same fault and hides it.
 
 ## Done when
 

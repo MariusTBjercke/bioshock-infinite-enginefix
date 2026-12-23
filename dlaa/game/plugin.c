@@ -108,6 +108,7 @@ static void read_dlaa(void)
     g_cfg.occlusion = GetPrivateProfileIntA("dlaa", "occlusion", 1, g_ini);
     g_cfg.occlusion_shader[0] = ini_hash("dlaa", "occlusion_shader", "f16641f4b22e2d04");
     g_cfg.occlusion_shader[1] = ini_hash("dlaa", "occlusion_shader_2", "51d074f41d0be508");
+    g_cfg.occlusion_shader[2] = ini_hash("dlaa", "occlusion_shader_3", "a04b6537435551d5");
     g_cfg.materials = GetPrivateProfileIntA("dlaa", "materials", 1, g_ini);
     looks = g_cfg.small_scene || g_cfg.show_motion || g_cfg.fixed_jitter[0] != 0 || g_cfg.fixed_jitter[1] != 0;
     g_cfg.camera = !bypass || looks;

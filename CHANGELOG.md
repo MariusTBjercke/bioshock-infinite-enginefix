@@ -5,6 +5,7 @@
 **DLSS**
 
 - All modes, DLAA too: the TV static on the things that Elizabeth's tears bring stays as the game draws it. DLSS smoothed it away.
+- Quality, Balanced and Performance: the game's own ambient occlusion no longer reaches too far and gets too dark, at any setting.
 
 **Engine Fix**
 

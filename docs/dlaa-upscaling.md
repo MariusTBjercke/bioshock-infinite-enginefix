@@ -182,7 +182,24 @@ and `51d074f41d0be508`, Very High and Ultra) works out where a pixel is in the v
 in a corner the middle of the view was in the wrong place. The plugin replaces the 2 with 2 * full / small (`corner_shader.c`) and
 binds that shader when the game runs it (renderer slot `+0x44`, `0x646C10`). In software, with a made-up room, 3 % of the pixels
 were off by more than 0.05 before and none after, against a target of the scene's own size. `[dlaa] occlusion=0` turns it
-off. Not seen in the game. **Not corrected:** SSAO (`a04b6537435551d5`, High and lower), whose radius is 1.5 times too wide in Quality.
+off. Not seen in the game.
+
+**How far ambient occlusion looks.** The player saw wider and darker corners in Quality than with DLSS off, with VBAO and with the game's own.
+That comparison above could not show it: its reference was a small target, where the same number of pixels is looked at. Against a
+picture of the full size, cells of 24 x 24 pixels averaged, 1920x1080 and 1280x720, in software with a made-up room:
+
+| Darkening, full size = 100 % | The game's shader in the corner | Changed |
+|---|---|---|
+| HDAO, two shaders | 174 and 171 % (Performance 235 and 229 %) | 96 % (Performance 91 %) |
+| SSAO `a04b6537435551d5` (High and lower) | 123 % (Performance 135 %) | 97 % |
+
+- HDAO looks 2 to 10 *pixels* away, `sine * a whole number`, 19 and 21 times in the two shaders. The numbers become smaller by small / full,
+  plus half of what the cut to whole pixels takes away.
+- SSAO looks away by parts of the whole texture, in directions `noise * 2 - 1`. Those become shorter; the depth it compares with stays.
+  At the right and bottom edge it can still read outside the corner (one cell of 3354 was off by 0.25).
+- **VBAO of Advanced Configurator is not corrected.** It looks 60 units away, but at most 10 % of the height of the depth *texture*
+  (`aoParams.w`; version 0.1.38, code at `0x5E7A0` to `0x5E7BC`, the 0.1 at `0x19A614`). In Quality that is 216 pixels of 1440 instead of 144. The limit
+  counts for all that is nearer than about 600 units, so most of what one stands beside. The view's height instead of the texture's would be right.
 
 **Looked at and right** (review of 2026-12-23): level of detail and draw distance of static meshes, decals and particles go by
 distance, not pixels. Texture streaming uses the game thread's full-size view; `0x4A189A` is streaming for scene captures. Lights and
@@ -211,7 +228,7 @@ and bloom or depth of field do not.
 | A pass before the insert point ignores the rectangle | low; most read it or `+0xB0` | first small step, section 5 |
 | **A frame without a DLSS result** (time limit, helper gone, unknown camera) would be a small picture in a corner | certain to happen now and then | always have a plain stretch of colour ready; it must not need the helper |
 | The insert point is missed, for example with bloom off | not known | shrink only after a frame that reached it; stop after one miss. The view is **not** written at the end of the frame, because the renderer is probably deleted by then |
-| VBAO of Advanced Configurator assumes a full-size picture | no: in the trace it draws in 2560x1440 | |
+| VBAO of Advanced Configurator assumes a full-size picture | only for how far it looks at most, see the end of section 2 | |
 | SSGI, SMAA, FXAA | SSGI was wrong, see the end of section 2 | off is still best, as for DLAA |
 | Pixels just outside the corner are old and can be blended in at its right and bottom edge | low | look at those edges |
 | More than one view, or a view that does not start at 0,0 | not seen | refuse, as `camera.c` does now |

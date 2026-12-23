@@ -39,8 +39,8 @@ typedef struct {
     int shadows;         // [dlaa] shadows: 0 leaves the size of the shadow maps as the small scene makes it
     int tears;           // [dlaa] tears: 0 lets DLSS smooth the static of the tears
     int detail;          // [dlaa] detail: the same for how characters far away are animated
-    int occlusion;       // [dlaa] occlusion: 0 leaves the game's own ambient occlusion (HDAO) wrong in a small scene
-    uint64_t occlusion_shader[2];
+    int occlusion;       // [dlaa] occlusion: 0 leaves the game's own ambient occlusion wrong in a small scene
+    uint64_t occlusion_shader[3];   // HDAO twice, SSAO
     uint64_t shafts_shader2;  // the game's other tone mapping shader
     int preset;          // 11 is K, 0 the one NVIDIA recommends for the mode
     float exposure;      // [dlaa] exposure, given to DLSS; below 1 small lamps keep more light

@@ -193,7 +193,7 @@ static void before_draw(renderer* r, const char* draw)
 static void __fastcall set_state(renderer* r, void* edx, char* state)
 {
     void* shader = NULL;
-    int material = -1, distortion = 0, tear = -1;
+    int material = -1, distortion = 0, tear = -1, occlusion = 0;
     UINT size[2];
     float jitter[2];
     if (state && (!g_done || g_shafts) && roundtrip_wanted()) {
@@ -201,6 +201,7 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
         if (shader) {
             uint64_t hash = shaders_hash(shader);
             distortion = !g_done && hash == g_cfg.distortion_shader;
+            occlusion = !g_done && g_cfg.occlusion && hash == g_cfg.occlusion_shader[2];
             if (!g_done && g_cfg.materials) material = shaders_uses_place(shader);
             if (!g_done && g_cfg.tears && camera_seen()) tear = shaders_tear(shader);
             if (g_done ? hash != g_cfg.shafts_shader && hash != g_cfg.shafts_shader2 : hash != g_cfg.rt_shader) shader = NULL;
@@ -218,7 +219,9 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
     // The game has bound its shaders now, and it binds them again with every state.
     if (state && !g_done && r->context && camera_small(&size[0], &size[1], jitter)) {
         void* vertex = *(void**)(state - 8 + 0x38);
-        ID3D11PixelShader* ours = distortion ? small_scene_distortion() : material >= 0 ? small_scene_material(material, size[0], size[1]) : NULL;
+        ID3D11PixelShader* ours = distortion ? small_scene_distortion() :
+                                  occlusion ? small_scene_occlusion(2, *(void**)(state - 8 + 0x3C), size[0], size[1]) :
+                                  material >= 0 ? small_scene_material(material, size[0], size[1]) : NULL;
         if (ours) ID3D11DeviceContext_PSSetShader(r->context, ours, NULL, 0);
         if (vertex && shaders_hash(vertex) == g_cfg.rays_shader) small_scene_rays(r->context, size[0], size[1]);
     }
@@ -272,7 +275,7 @@ static void __fastcall dispatch(renderer* r, void* edx, char* handle, UINT x, UI
     if (handle && !g_done && roundtrip_wanted() && camera_small(&size[0], &size[1], jitter)) {
         uint64_t hash = shaders_hash(handle - 4);
         int which = hash && hash == g_cfg.occlusion_shader[0] ? 0 : hash && hash == g_cfg.occlusion_shader[1] ? 1 : -1;
-        ID3D11ComputeShader* ours = which < 0 ? NULL : small_scene_occlusion(which, handle - 4, size[0], size[1]);
+        void* ours = which < 0 ? NULL : small_scene_occlusion(which, handle - 4, size[0], size[1]);
         if (ours) handle = (char*)ours + 4;
     }
     o_dispatch(r, edx, handle, x, y, z);

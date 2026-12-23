@@ -31,7 +31,7 @@ static struct {
     ID3D11Buffer* rays_constants;
     struct { int record; ID3D11PixelShader* shader; } material[MOST_MATERIALS];   // NULL: could not be made
     int material_count;
-    struct { ID3D11ComputeShader* shader; int tried; } occlusion[2];
+    struct { ID3D11DeviceChild* shader; int tried; } occlusion[3];   // two compute shaders and a pixel shader
     UINT material_size[2];             // the scene that they were made for
     float sharpness;                   // for the draw with "sharpen"
     ID3D11Buffer* constants;
@@ -70,7 +70,7 @@ void small_scene_rays(ID3D11DeviceContext* c, UINT width, UINT height)
 static void drop_materials(void)
 {
     int i;
-    for (i = 0; i < 2; i++) { DROP(g.occlusion[i].shader); g.occlusion[i].tried = 0; }
+    for (i = 0; i < 3; i++) { DROP(g.occlusion[i].shader); g.occlusion[i].tried = 0; }
     while (g.material_count) { g.material_count--; DROP(g.material[g.material_count].shader); }
 }
 
@@ -98,19 +98,24 @@ static void for_size(UINT width, UINT height)
     g.material_size[0] = width; g.material_size[1] = height;
 }
 
-ID3D11ComputeShader* small_scene_occlusion(int which, void* game_shader, UINT width, UINT height)
+void* small_scene_occlusion(int which, void* game_shader, UINT width, UINT height)
 {
     int record = shaders_find(game_shader);
     shader_record s;
     void *code, *changed = NULL;
+    float grow[2];
+    HRESULT hr = E_FAIL;
     if (!g.device || !width || !height) return NULL;
     for_size(width, height);
     if (g.occlusion[which].tried) return g.occlusion[which].shader;
     g.occlusion[which].tried = 1;
     if (!shaders_get(record, &s)) return NULL;
     code = malloc(s.size);
-    if (code && shaders_read(record, code)) changed = corner_occlusion_code(code, s.size, (float)g.width / width, (float)g.height / height);
-    if (changed && FAILED(ID3D11Device_CreateComputeShader(g.device, changed, s.size, NULL, &g.occlusion[which].shader))) g.occlusion[which].shader = NULL;
+    grow[0] = (float)g.width / width; grow[1] = (float)g.height / height;
+    if (code && shaders_read(record, code)) changed = (which < 2 ? corner_occlusion_code : corner_simple_occlusion_code)(code, s.size, grow[0], grow[1]);
+    if (changed && which < 2) hr = ID3D11Device_CreateComputeShader(g.device, changed, s.size, NULL, (ID3D11ComputeShader**)&g.occlusion[which].shader);
+    else if (changed) hr = ID3D11Device_CreatePixelShader(g.device, changed, s.size, NULL, (ID3D11PixelShader**)&g.occlusion[which].shader);
+    if (FAILED(hr)) g.occlusion[which].shader = NULL;
     logf_("small scene: ambient occlusion %016llx %s", s.hash, g.occlusion[which].shader ? "fits the small scene now" : "is left as it is, its shader is not as expected");
     free(changed);
     free(code);
