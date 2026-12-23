@@ -103,6 +103,7 @@ static void read_dlaa(void)
     g_cfg.rays_shader = ini_hash("dlaa", "light_shafts_vertex_shader", "7a03fde08a95596b");
     g_cfg.shafts_shader2 = ini_hash("dlaa", "light_shafts_shader_2", "4166f71cb97bbdc7");
     g_cfg.shadows = GetPrivateProfileIntA("dlaa", "shadows", 1, g_ini);
+    g_cfg.tears = GetPrivateProfileIntA("dlaa", "tears", 1, g_ini);
     g_cfg.detail = GetPrivateProfileIntA("dlaa", "detail", 1, g_ini);
     g_cfg.occlusion = GetPrivateProfileIntA("dlaa", "occlusion", 1, g_ini);
     g_cfg.occlusion_shader[0] = ini_hash("dlaa", "occlusion_shader", "f16641f4b22e2d04");

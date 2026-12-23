@@ -1,5 +1,11 @@
 # Changelog
 
+## Not released yet
+
+**DLSS**
+
+- All modes, DLAA too: the TV static on the things that Elizabeth's tears bring stays as the game draws it. DLSS smoothed it away.
+
 ## 0.1.2 (2026-12-23)
 
 **DLSS**

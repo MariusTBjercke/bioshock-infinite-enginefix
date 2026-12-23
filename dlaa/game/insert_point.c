@@ -15,6 +15,7 @@
 #include "roundtrip.h"
 #include "shader_store.h"
 #include "small_scene.h"
+#include "tear_static.h"
 #include <d3d11.h>
 #include <intrin.h>
 #include <string.h>
@@ -192,7 +193,7 @@ static void before_draw(renderer* r, const char* draw)
 static void __fastcall set_state(renderer* r, void* edx, char* state)
 {
     void* shader = NULL;
-    int material = -1, distortion = 0;
+    int material = -1, distortion = 0, tear = -1;
     UINT size[2];
     float jitter[2];
     if (state && (!g_done || g_shafts) && roundtrip_wanted()) {
@@ -201,10 +202,12 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
             uint64_t hash = shaders_hash(shader);
             distortion = !g_done && hash == g_cfg.distortion_shader;
             if (!g_done && g_cfg.materials) material = shaders_uses_place(shader);
+            if (!g_done && g_cfg.tears && camera_seen()) tear = shaders_tear(shader);
             if (g_done ? hash != g_cfg.shafts_shader && hash != g_cfg.shafts_shader2 : hash != g_cfg.rt_shader) shader = NULL;
         }
     }
     g_next = shader;
+    tear_shader(tear);
     // The vertex shader is at + 0x38.
     if (g_cfg.characters || g_cfg.things) {
         void* vertex = state && !g_done && roundtrip_wanted() && camera_seen() ? *(void**)(state - 8 + 0x38) : NULL;
@@ -221,12 +224,33 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
     }
 }
 
+static int begin_tear(ID3D11DeviceContext* c)
+{
+    UINT size[2];
+    float jitter[2];
+    if (!camera_small(&size[0], &size[1], jitter)) { size[0] = g_width; size[1] = g_height; }
+    else if (!g_cfg.materials) return 0;     // the bound shader is not for the corner
+    __try { return tear_begin(c, size[0], size[1], g_width, g_height); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { g_cfg.tears = 0; logf_("tears: an exception, DLSS smooths their static"); }
+    return 0;
+}
+
 // Index buffer, type (0: triangles), base vertex, lowest index, vertices, start, number of triangles, ...
 static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i)
 {
     if (g_cfg.camera && !g_depth_buffer && !g_done && g_looked < 500 && camera_seen()) find_depth_buffer(r);
     if (g_next) before_draw(r, "DrawIndexedPrimitive");
-    o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+    if (tear_expected() && r->context && begin_tear(r->context)) {
+        o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+        __try {
+            tear_next();
+            o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+            tear_next();
+            o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+        }
+        __finally { tear_end(); }
+    }
+    else o_draw(r, edx, a, b, c, d, e, f, g, h, i);
     if (g_back) after_draw(r);
     if (characters_expected() && !b) characters_drawn(r, r->context, (int)c, (UINT)f, (UINT)g);
     if (things_expected() && !b) things_drawn(r, r->context, a, (int)c, (UINT)f, (UINT)g);
@@ -261,6 +285,7 @@ void insert_point_frame_end(UINT width, UINT height)
     g_width = width;
     g_height = height;
     drop_depth_buffer();
+    tear_frame_end();
     camera_frame_end(width, height);
 }
 

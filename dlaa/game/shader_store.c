@@ -110,6 +110,7 @@ void shaders_add(void* object, char stage, const void* code, SIZE_T size)
             s->stage = stage;
             s->offset = -1;
             memset(&s->skin, 0, sizeof s->skin);
+            s->tear = stage == 'p' && corner_static_find(code, (UINT)size) != 0;
             s->uses_place = stage == 'p' && corner_shader_fits(code, (UINT)size);
             if (stage == 'v') skin_shader_read(code, (UINT)size, &s->skin);
             at.Offset = (DWORD)g_fileSize;
@@ -152,6 +153,16 @@ int shaders_uses_place(void* object)
     AcquireSRWLockShared(&g_lock);
     r = map_find(&g_shaderMap, object);
     if (r >= 0 && !g_records[r].uses_place) r = -1;
+    ReleaseSRWLockShared(&g_lock);
+    return r;
+}
+
+int shaders_tear(void* object)
+{
+    int r;
+    AcquireSRWLockShared(&g_lock);
+    r = map_find(&g_shaderMap, object);
+    if (r >= 0 && !g_records[r].tear) r = -1;
     ReleaseSRWLockShared(&g_lock);
     return r;
 }

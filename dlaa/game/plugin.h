@@ -37,6 +37,7 @@ typedef struct {
     uint64_t distortion_shader;   // [dlaa] distortion_shader: applies distortion to the scene
     int materials;       // [dlaa] materials: 0 leaves the game's materials that are wrong in the corner as they are
     int shadows;         // [dlaa] shadows: 0 leaves the size of the shadow maps as the small scene makes it
+    int tears;           // [dlaa] tears: 0 lets DLSS smooth the static of the tears
     int detail;          // [dlaa] detail: the same for how characters far away are animated
     int occlusion;       // [dlaa] occlusion: 0 leaves the game's own ambient occlusion (HDAO) wrong in a small scene
     uint64_t occlusion_shader[2];

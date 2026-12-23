@@ -420,3 +420,58 @@ void* corner_occlusion_code(const void* code, UINT size, float grow_x, float gro
     memcpy(out + 4, h, sizeof h);
     return out;
 }
+
+// The static: noise = (texture(place * 5 + a jump) - 0.5) * 2 + 1, by which the colour is multiplied. The four words of
+// "* 2 + 1" are in the shader once, not far behind "- 0.5" and a 5 for both directions. That is so in all 480 shaders of
+// the game's tears and in no other of its 7883 materials that use the place on the screen.
+#define ONE_NUMBER 0x00004001u
+
+static int is_number(const unsigned char* p, float v) { return rd32(p) == ONE_NUMBER && !memcmp(p + 4, &v, 4); }
+
+static int has_fives(const unsigned char* p)     // a vector with two 5 and nothing else
+{
+    float v[4];
+    int i, fives = 0;
+    if (rd32(p) != FLOAT4) return 0;
+    memcpy(v, p + 4, sizeof v);
+    for (i = 0; i < 4; i++) { if (v[i] == 5) fives++; else if (v[i] != 0) return 0; }
+    return fives == 2;
+}
+
+UINT corner_static_find(const void* code, UINT size)
+{
+    const unsigned char* p = (const unsigned char*)code;
+    slots s;
+    UINT at, found = 0, half = 0, five = 0;
+    if (!read_slots(p, size, &s)) return 0;
+    for (at = 32; at + 20 <= size; at += 4) {
+        if (has_fives(p + at)) five = at;
+        else if (is_number(p + at, -0.5f)) half = at;
+        else if (is_number(p + at, 2) && is_number(p + at + 8, 1)) {
+            if (found || !five || half < five || at - half > 64) return 0;
+            found = at + 4;
+        }
+    }
+    return found;
+}
+
+void* corner_static_clean(const void* code, UINT size, UINT width, UINT height, UINT full_width, UINT full_height, UINT* new_size)
+{
+    static const float none = 0;
+    UINT h[4], at = corner_static_find(code, size);
+    unsigned char *clean, *corner;
+    if (!at) return NULL;
+    checksum((const unsigned char*)code, size, h);
+    if (memcmp(h, (const unsigned char*)code + 4, sizeof h)) return NULL;
+    clean = (unsigned char*)malloc(size);
+    if (!clean) return NULL;
+    memcpy(clean, code, size);
+    memcpy(clean + at, &none, sizeof none);      // * 0 + 1
+    checksum(clean, size, h);
+    memcpy(clean + 4, h, sizeof h);
+    *new_size = size;
+    if (width == full_width && height == full_height) return clean;
+    corner = (unsigned char*)corner_shader_code(clean, size, width, height, full_width, full_height, new_size);
+    free(clean);
+    return corner;
+}

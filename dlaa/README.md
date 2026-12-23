@@ -189,6 +189,9 @@ not on their own, and under terms: credit with NVIDIA's marks, terms at least as
 commercial release. The helper contains NVIDIA's loader library, so the terms are for the helper too, also when the DLL
 is downloaded by the player. The helper's base, dsf-enhanced, is MIT and must be credited.
 
+**Tears** (`game/tear_static.c`, `tears=1`). The TV static on things from Elizabeth's tears is kept out of DLSS and put on the finished
+picture. [How](../docs/dlaa-upscaling.md)
+
 **Not solved:** leaves and water have only the camera's motion, so they may smear. So do the shadows of characters and
 moving things, things that turn more than 30 degrees in a frame, and what is seen through something translucent. Advanced
 Configurator's ambient occlusion does not know the jitter and may shimmer. How the shadow cascades are fitted with

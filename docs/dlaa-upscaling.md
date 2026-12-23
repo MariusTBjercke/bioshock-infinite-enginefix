@@ -166,6 +166,17 @@ the game. `[dlaa] detail=0` turns it off.
 that reads the depth (`CleanDepthOfField`). The game's second tone mapping shader, `4166f71cb97bbdc7`, is known now as well; it
 is in none of the traces.
 
+**The static of tears** (all modes, `tear_static.c`). The game multiplies the colour of a thing from a tear by
+`(texture(place * 5 + a jump) - 0.5) * 2 + 1`, new in every frame, and DLSS smooths that away. All 480 shaders that do so are known by
+that piece of code; no other of the 7883 materials has it. Such a draw into the scene gets a copy of its shader with the 2 set
+to 0, so DLSS sees a clean surface. The same draw goes twice more into a texture of the plugin's own, with the static added and
+without it subtracted, only where the depth is equal. What is left is what the static does, however strong the game's constants make
+it, and is added to the picture after DLSS and sharpening. In software: in DLAA the finished picture is the game's own to 0.001; in
+Quality 86 % of the contrast is left. It is off until a frame has come by the insert point, or the static would be lost. The texture
+is 66 MB on the card at 3840x2160, from the first tear on. Not covered: what is translucent, such as a tear that is not open yet
+and the beam (`place * 5` in another way), and fog or smoke in front of the thing does not weaken its static. `[dlaa] tears=0` turns it off.
+Not seen in the game yet.
+
 **The game's own ambient occlusion**, for players without Advanced Configurator's VBAO. HDAO (compute shaders `f16641f4b22e2d04`
 and `51d074f41d0be508`, Very High and Ultra) works out where a pixel is in the view with `place * 2 - 1` for the whole target, so
 in a corner the middle of the view was in the wrong place. The plugin replaces the 2 with 2 * full / small (`corner_shader.c`) and
