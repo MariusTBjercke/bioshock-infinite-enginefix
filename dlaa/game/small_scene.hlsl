@@ -26,7 +26,7 @@ float4 closest(float4 at : SV_Position) : SV_Target
     return From.Load(int3(place(at), 0));
 }
 
-// The game's own shader for heat haze, water and the lens of the sniper rifle (318c5000c6939479), which moves the
+// The game's own shader for heat haze and the like (318c5000c6939479), which moves the
 // scene by up to a quarter of the TEXTURE. With the scene in a corner that is too far; here it is a quarter of the
 // scene. The rest is the same: a place outside the scene is not moved.
 cbuffer Distortion : register(b0) { float4 SceneColorRect; };

@@ -10,9 +10,13 @@
 #include "small_scene_closest.h"
 #include "small_scene_sharpen.h"
 #include "small_scene_distort.h"
-#include "shader_scale.h"
+#include "corner_shader.h"
+#include "shader_store.h"
+#include <stdlib.h>
 
 #define DROP(p) do { if (p) IUnknown_Release((IUnknown*)(p)); (p) = NULL; } while (0)
+
+#define MOST_MATERIALS 256             // the whole game has about 200
 
 typedef struct { float scale[2], shift[2]; int size[2]; float sharpness, unused; } corner;
 typedef struct { ID3D11Texture2D* t; ID3D11RenderTargetView* v; D3D11_TEXTURE2D_DESC d; } target;
@@ -21,8 +25,10 @@ static struct {
     ID3D11Device* device;
     UINT width, height;
     motion_pass pass;                  // its corner, blend, depth and raster states fit here too
-    ID3D11PixelShader *blend, *closest, *sharpen, *distort, *lens;
-    UINT lens_size[2];                 // the scene that "lens" was made for, also when that failed
+    ID3D11PixelShader *blend, *closest, *sharpen, *distort;
+    struct { int record; ID3D11PixelShader* shader; } material[MOST_MATERIALS];   // NULL: could not be made
+    int material_count;
+    UINT material_size[2];             // the scene that they were made for
     float sharpness;                   // for the draw with "sharpen"
     ID3D11Buffer* constants;
     target color, depth, shafts, corner;   // corner: the depth as the game drew it
@@ -47,23 +53,49 @@ static int make_target(target* t, UINT width, UINT height, DXGI_FORMAT format)
 int small_scene_is_open(void) { return g.device != NULL; }
 ID3D11PixelShader* small_scene_distortion(void) { return g.distort; }
 
-ID3D11PixelShader* small_scene_lens(void* game_shader, UINT width, UINT height)
+static void drop_materials(void)
 {
+    while (g.material_count) { g.material_count--; DROP(g.material[g.material_count].shader); }
+}
+
+static ID3D11PixelShader* make_material(int record, UINT width, UINT height)
+{
+    ID3D11PixelShader* made = NULL;
+    shader_record s;
+    void *code = NULL, *changed = NULL;
+    UINT size = 0;
+    if (!shaders_get(record, &s)) return NULL;
+    code = malloc(s.size);
+    if (code && shaders_read(record, code)) changed = corner_shader_code(code, s.size, width, height, g.width, g.height, &size);
+    if (changed && FAILED(ID3D11Device_CreatePixelShader(g.device, changed, size, NULL, &made))) made = NULL;
+    logf_("small scene: material %016llx %s", s.hash, made ? "fits the small scene now" : "is left as it is, its shader is not as expected");
+    free(changed);
+    free(code);
+    return made;
+}
+
+ID3D11PixelShader* small_scene_material(int record, UINT width, UINT height)
+{
+    int i;
     if (!g.device) return NULL;
-    if (g.lens_size[0] != width || g.lens_size[1] != height) {
-        DROP(g.lens);
-        g.lens_size[0] = width; g.lens_size[1] = height;
-        g.lens = shader_scaled(g.device, game_shader, 0.08f, (float)width / g.width, (float)height / g.height);
-        logf_("small scene: the sniper rifle's lens %s", g.lens ? "is corrected" : "stays too strong, its shader is not as expected");
+    if (g.material_size[0] != width || g.material_size[1] != height) {
+        drop_materials();
+        g.material_size[0] = width; g.material_size[1] = height;
     }
-    return g.lens;
+    for (i = 0; i < g.material_count; i++) if (g.material[i].record == record) return g.material[i].shader;
+    if (i == MOST_MATERIALS) return NULL;
+    g.material[i].record = record;
+    g.material[i].shader = make_material(record, width, height);
+    g.material_count++;
+    return g.material[i].shader;
 }
 
 void small_scene_close(void)
 {
     DROP(g.color.v); DROP(g.color.t); DROP(g.depth.v); DROP(g.depth.t); DROP(g.shafts.v); DROP(g.shafts.t);
     DROP(g.corner.v); DROP(g.corner.t); DROP(g.small_depth);
-    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.distort); DROP(g.lens); DROP(g.constants);
+    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.distort); DROP(g.constants);
+    drop_materials();
     motion_close(&g.pass);
     DROP(g.device);
     memset(&g, 0, sizeof g);

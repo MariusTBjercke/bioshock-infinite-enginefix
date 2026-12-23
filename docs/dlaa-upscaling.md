@@ -113,14 +113,21 @@ limits where it reads. While the scene is small the plugin binds `distort` in `s
 size of that rectangle in it. What is left: the shaders that collect the distortion test the depth at a place that is
 still too far away by the same factor, which can only show at the edge of something in front.
 
-**So does the sniper rifle's lens.** It bulged more in Quality than in DLAA, also with the shader above. It is a quad in front
-of the camera with a material of its own (pixel shader `a2a2c028b64e6537`, seen in two traces while aiming), which reads
-the scene at `normal * 0.08` of the whole texture beside its place. `shader_scale.c` makes a copy of the game's bytecode with
-the 0.08 times small / full, signs it again and binds it while the scene is small. If the checksum of the original or
-the number of places is not as expected, the game's own shader stays and the log says so.
+**So do some 140 materials of the game.** The first that was seen is the lens of the sniper rifle (pixel shader
+`a2a2c028b64e6537`): a quad in front of the camera that reads the scene at `normal * 0.08` of the whole texture beside its
+place, so it bulged 1.5 times too much in Quality. A search of all 1396 packages (2026-12-23) found 192 different SM5
+pixel shaders that read `SceneColorTexture` and use `ScreenPositionScaleBias`; 73 of them read `SceneDepthTexture` too.
+All get their place from that constant, the first of `PSOffsetConstants`, and read with `sample` or `sample_l`.
 
-Any other material that moves the scene by itself has the same fault. In the traces there is one more,
-`692e9b50999298b5` (a quad over the whole view); it is left alone, since its distances also come from its constants.
+`corner_shader.c` changes the bytecode of such a shader when it is first bound while the scene is small: the constant is
+scaled up to full size in a new register, the shader works everything out as at full size, and only the place of each
+read of colour or depth is scaled down and kept inside the corner. So distances that come from constants or textures,
+and patterns that are looked up by the place on the screen, are right as well. The checksum is worked out again. If
+anything is not as expected, the game's shader stays and the log says so. `[dlaa] materials=0` turns it off.
+
+How it was checked: all 192 were drawn in software (WARP) with made-up inputs, once with a full-size scene and once with the
+corner, and compared. Before, 140 differed by more than 0.2 %; after, none more than before (four differ by 0.22 % with and
+without the change, at the edge of the picture). In the game only the lens has been looked at.
 
 ## 3. Choices
 

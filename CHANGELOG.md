@@ -4,8 +4,8 @@
 
 **DLSS**
 
-- Quality, Balanced and Performance: distortion (the lens of the sniper rifle, heat haze) is no longer stronger
-  than at full size. DLAA was right already.
+- Quality, Balanced and Performance: distortion (the lens of the sniper rifle, heat haze, glass and some 140 materials of the
+  game) is no longer stronger than at full size. DLAA was right already.
 
 **Engine Fix**
 
