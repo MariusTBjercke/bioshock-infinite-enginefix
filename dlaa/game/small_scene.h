@@ -22,5 +22,8 @@ ID3D11PixelShader* small_scene_distortion(void);
 // A material of the game that reads the scene (its number in shader_store.h), for a scene of this size in the corner.
 // NULL when it could not be made.
 ID3D11PixelShader* small_scene_material(int record, UINT width, UINT height);
+// For the game's first pass of the light shafts, after it has set its shaders: the vertex shader for a scene of this
+// size in the corner, with a constant of its own in slot 13, which the game does not use.
+void small_scene_rays(ID3D11DeviceContext* c, UINT width, UINT height);
 // The stretch for the light shafts, which are a quarter as large and in slot 4 when tone mapping draws.
 void small_scene_shafts(ID3D11DeviceContext* c, UINT width, UINT height, UINT full_width, UINT full_height);

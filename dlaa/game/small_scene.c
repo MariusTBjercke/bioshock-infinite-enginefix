@@ -10,6 +10,7 @@
 #include "small_scene_closest.h"
 #include "small_scene_sharpen.h"
 #include "small_scene_distort.h"
+#include "small_scene_rays.h"
 #include "corner_shader.h"
 #include "shader_store.h"
 #include <stdlib.h>
@@ -26,6 +27,8 @@ static struct {
     UINT width, height;
     motion_pass pass;                  // its corner, blend, depth and raster states fit here too
     ID3D11PixelShader *blend, *closest, *sharpen, *distort;
+    ID3D11VertexShader* rays;
+    ID3D11Buffer* rays_constants;
     struct { int record; ID3D11PixelShader* shader; } material[MOST_MATERIALS];   // NULL: could not be made
     int material_count;
     UINT material_size[2];             // the scene that they were made for
@@ -52,6 +55,16 @@ static int make_target(target* t, UINT width, UINT height, DXGI_FORMAT format)
 
 int small_scene_is_open(void) { return g.device != NULL; }
 ID3D11PixelShader* small_scene_distortion(void) { return g.distort; }
+
+void small_scene_rays(ID3D11DeviceContext* c, UINT width, UINT height)
+{
+    float grow[4] = { 0 };
+    if (!g.device || !width || !height) return;
+    grow[0] = (float)g.width / width; grow[1] = (float)g.height / height;
+    ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource*)g.rays_constants, 0, NULL, grow, 0, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(c, 13, 1, &g.rays_constants);
+    ID3D11DeviceContext_VSSetShader(c, g.rays, NULL, 0);
+}
 
 static void drop_materials(void)
 {
@@ -94,7 +107,7 @@ void small_scene_close(void)
 {
     DROP(g.color.v); DROP(g.color.t); DROP(g.depth.v); DROP(g.depth.t); DROP(g.shafts.v); DROP(g.shafts.t);
     DROP(g.corner.v); DROP(g.corner.t); DROP(g.small_depth);
-    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.distort); DROP(g.constants);
+    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.distort); DROP(g.rays); DROP(g.rays_constants); DROP(g.constants);
     drop_materials();
     motion_close(&g.pass);
     DROP(g.device);
@@ -104,6 +117,7 @@ void small_scene_close(void)
 int small_scene_open(ID3D11Device* device, UINT width, UINT height)
 {
     D3D11_BUFFER_DESC b = { sizeof(corner), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+    D3D11_BUFFER_DESC r = { 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
     if (g.device == device && g.width == width && g.height == height) return 1;
     small_scene_close();
     g.device = device;
@@ -115,6 +129,8 @@ int small_scene_open(ID3D11Device* device, UINT width, UINT height)
         SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_closest, sizeof k_small_scene_closest, NULL, &g.closest)) &&
         SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_sharpen, sizeof k_small_scene_sharpen, NULL, &g.sharpen)) &&
         SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_distort, sizeof k_small_scene_distort, NULL, &g.distort)) &&
+        SUCCEEDED(ID3D11Device_CreateVertexShader(device, k_small_scene_rays, sizeof k_small_scene_rays, NULL, &g.rays)) &&
+        SUCCEEDED(ID3D11Device_CreateBuffer(device, &r, NULL, &g.rays_constants)) &&
         SUCCEEDED(ID3D11Device_CreateBuffer(device, &b, NULL, &g.constants)) &&
         make_target(&g.color, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT) &&
         make_target(&g.depth, width, height, DXGI_FORMAT_R32_FLOAT)) return 1;

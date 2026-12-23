@@ -42,6 +42,19 @@ float4 distort(float2 at : TEXCOORD0) : SV_Target
     return float4(Scene.Sample(SceneSampler, to).rgb, 0);
 }
 
+// The game's vertex shader for the first pass of the light shafts (7a03fde08a95596b). It takes the direction into the
+// world from the place in the whole target, but the scene is only in a corner of it: then every pixel is somewhere
+// else in the world, and the shafts are masked away. Here the place is the one in the scene.
+cbuffer ScreenToWorld : register(b0) { float4 AlongX, AlongY, Middle; };
+cbuffer Corner2 : register(b13) { float2 Grow; };   // target / corner
+void rays(float2 at : POSITION, float2 uv : TEXCOORD0, out float2 to_uv : TEXCOORD0, out float4 direction : TEXCOORD1, out float4 position : SV_Position)
+{
+    float2 scene = (at - float2(-1, 1)) * Grow + float2(-1, 1);
+    to_uv = uv;
+    direction = AlongX * scene.x + AlongY * scene.y + Middle;
+    position = float4(at, 0, 1);
+}
+
 // The picture is still linear light without an upper end. In this form it lies between 0 and 1.
 float3 bounded(int2 at)
 {

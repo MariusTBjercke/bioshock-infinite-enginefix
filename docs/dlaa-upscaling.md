@@ -130,9 +130,17 @@ read of colour or depth is scaled down and kept inside the corner. So distances 
 and patterns that are looked up by the place on the screen, are right as well. The checksum is worked out again. If
 anything is not as expected, the game's shader stays and the log says so. `[dlaa] materials=0` turns it off.
 
-How it was checked: all 192 were drawn in software (WARP) with made-up inputs, once with a full-size scene and once with the
-corner, and compared. Before, 140 differed by more than 0.2 %; after, none more than before (four differ by 0.22 % with and
-without the change, at the edge of the picture). In the game only the lens has been looked at.
+How it was checked: `dlaa/tests/material_compare.c` draws all 192 in software (WARP) with made-up inputs, with a full-size scene
+and with the corner, and compares. Without the change 185 differ by more than 0.3 %, with it none (0.22 % at most, at the edge
+of the picture). In the game only the lens has been looked at.
+
+**Light shafts need another vertex shader** (found 2026-12-23: in the main menu they were gone in Quality). The first pass,
+vertex shader `7a03fde08a95596b` with pixel shader `d099161a8b92acee`, draws a quad in the corner of the quarter-size target
+with the viewport of the whole target (`0x4CCAA0`), but takes the direction into the world (`ScreenToWorld`) from the
+vertex's place in that target. In Quality the scene's right edge got the direction for 0.33 instead of 1. The pixel shader
+masks by the distance between that point in the world and the light, so nearly everything was masked away. The plugin binds
+`rays` in `small_scene.hlsl` instead, with the place in the scene. The blur passes are right: the game works out their
+constants (`0x4E4250`) from the rectangle. From the code and in software; not seen in the game when this was written.
 
 ## 3. Choices
 

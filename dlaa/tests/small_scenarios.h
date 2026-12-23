@@ -18,6 +18,9 @@ static struct {
     int no_insert_point, other_function, no_depth, other_matrix;
     game_state distort, lens, shafts_like;              // the game's shaders that apply distortion and read the scene beside its place, as the rifle's lens does
     ID3D11VertexShader* corner_vs;
+    game_state rays;                       // the first pass of the light shafts
+    int ray, ray_ours;                     // draw with it; the shader was not the game's
+    double ray_off;                        // how far its direction into the world is off
     int bend, bend_ours;                   // draw with 1: distort, 2: lens, 3: shafts_like; the shader was not the game's
     double moved[2];                       // how far the picture moved, 1 is its whole width or height
     double off;                  // worst difference in the colour, away from the edges
@@ -63,6 +66,76 @@ static ID3DBlob* distort_code(const char* entry, const char* model)
     ID3DBlob* b = NULL;
     if (FAILED(D3DCompile(k_distort, sizeof k_distort - 1, NULL, NULL, NULL, entry, model, 0, 0, &b, NULL))) exit(1);
     return b;
+}
+
+// The light shafts: a quad over the scene's part of a target, and the place in the world from that.
+static const char k_rays[] =
+    "float4 AlongX, AlongY, Middle;\n"
+    "void vs(float2 at : POSITION, float2 uv : TEXCOORD0, out float2 to : TEXCOORD0, out float4 d : TEXCOORD1, out float4 p : SV_Position)\n"
+    "{ to = uv; d = AlongX * at.x + AlongY * at.y + Middle; p = float4(at, 0, 1); }\n"
+    "float4 ps(float2 uv : TEXCOORD0, float4 d : TEXCOORD1) : SV_Target { return float4(d.xyz, uv.x); }\n";
+
+static ID3DBlob* rays_code(const char* entry, const char* model)
+{
+    ID3DBlob* b = NULL;
+    if (FAILED(D3DCompile(k_rays, sizeof k_rays - 1, NULL, NULL, NULL, entry, model, 0, 0, &b, NULL))) exit(1);
+    return b;
+}
+
+// The direction has to be 2x - 1, 1 - 2y and 3 of the place in the scene.
+static void rays(scene* s, int w, int h)
+{
+    static const float into[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 0 };
+    float x = 2.0f * w / s->w - 1, y = 1 - 2.0f * h / s->h, u = (float)w / s->w, v = (float)h / s->h;
+    float quad[4][6] = { { -1, 1, 0, 1, 0, 0 }, { 0 }, { 0 }, { 0 } };
+    D3D11_TEXTURE2D_DESC d = { 0 };
+    D3D11_VIEWPORT all = { 0, 0, (float)s->w, (float)s->h, 0, 1 }, old[1];
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11Buffer *b, *q, *old_vs, *old_vb;
+    ID3D11Texture2D* to;
+    ID3D11RenderTargetView* target;
+    ID3D11VertexShader* bound;
+    D3D11_PRIMITIVE_TOPOLOGY topology;
+    UINT n = 1, stride = 24, zero = 0, old_stride, old_offset;
+    int i;
+    quad[1][0] = x; quad[1][1] = 1; quad[1][3] = 1; quad[1][4] = u;
+    quad[2][0] = -1; quad[2][1] = y; quad[2][3] = 1; quad[2][5] = v;
+    quad[3][0] = x; quad[3][1] = y; quad[3][3] = 1; quad[3][4] = u; quad[3][5] = v;
+    b = buffer(s, sizeof into, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, into);
+    q = buffer(s, sizeof quad, D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE, quad);
+    d.Width = s->w; d.Height = s->h; d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+    d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (FAILED(ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &to)) || FAILED(ID3D11Device_CreateRenderTargetView(s->dev, (ID3D11Resource*)to, NULL, &target))) exit(1);
+    ID3D11DeviceContext_RSGetViewports(s->ctx, &n, old);
+    ID3D11DeviceContext_VSGetConstantBuffers(s->ctx, 0, 1, &old_vs);
+    ID3D11DeviceContext_IAGetVertexBuffers(s->ctx, 0, 1, &old_vb, &old_stride, &old_offset);
+    ID3D11DeviceContext_IAGetPrimitiveTopology(s->ctx, &topology);
+    GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&sm.rays + 8);
+    ID3D11DeviceContext_VSGetShader(s->ctx, &bound, NULL, NULL);
+    sm.ray_ours = bound != sm.rays.vs;
+    DROP(bound);
+    ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &target, NULL);
+    ID3D11DeviceContext_RSSetViewports(s->ctx, 1, &all);
+    ID3D11DeviceContext_VSSetConstantBuffers(s->ctx, 0, 1, &b);
+    ID3D11DeviceContext_IASetVertexBuffers(s->ctx, 0, 1, &q, &stride, &zero);
+    ID3D11DeviceContext_IASetPrimitiveTopology(s->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ID3D11DeviceContext_Draw(s->ctx, 4, 0);
+    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)rt.read, (ID3D11Resource*)to);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) exit(1);
+    sm.ray_off = 0;
+    for (i = 1; i < 8; i++) {
+        int px = w * i / 8, py = h * (8 - i) / 8;
+        const unsigned short* c = (const unsigned short*)((const char*)m.pData + py * m.RowPitch) + px * 4;
+        sm.ray_off = max(sm.ray_off, fabs(from_half(c[0]) - (2 * (px + 0.5) / w - 1)));
+        sm.ray_off = max(sm.ray_off, fabs(from_half(c[1]) - (1 - 2 * (py + 0.5) / h)));
+        sm.ray_off = max(sm.ray_off, fabs(from_half(c[2]) - 3) + fabs(from_half(c[3]) - (px + 0.5) / s->w));
+    }
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(s->ctx, 0, 1, &old_vs);
+    ID3D11DeviceContext_IASetVertexBuffers(s->ctx, 0, 1, &old_vb, &old_stride, &old_offset);
+    ID3D11DeviceContext_IASetPrimitiveTopology(s->ctx, topology);
+    if (n) ID3D11DeviceContext_RSSetViewports(s->ctx, n, old);
+    DROP(old_vs); DROP(old_vb); DROP(b); DROP(q); DROP(to); DROP(target);
 }
 
 // Everything is moved by 0.4 to the right and 0.2 up, as the game writes it: a tenth and a twentieth of the picture.
@@ -155,6 +228,7 @@ static void small_draw(scene* s)
     sm.bias_cube = set_texture(sm.cube);
     g_texture.wrong += set_texture(NULL) != sm.bias_scene;
     if (sm.bend) bend(s, w, h);
+    if (sm.ray) rays(s, w, h);
     ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &s->hdr, s->dsv);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&rt.other + 8);
     GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -286,7 +360,7 @@ static unsigned long long hash_of(ID3DBlob* b)
 static void small_ini(int bypass, const char* dlaa)
 {
     char text[256];
-    sprintf_s(text, sizeof text, "light_shafts_shader=%016llx\ndistortion_shader=%016llx\n%s", hash_of(compile("psTone", "ps_5_0")), hash_of(distort_code("ps", "ps_5_0")), dlaa);
+    sprintf_s(text, sizeof text, "light_shafts_shader=%016llx\ndistortion_shader=%016llx\nlight_shafts_vertex_shader=%016llx\n%s", hash_of(compile("psTone", "ps_5_0")), hash_of(distort_code("ps", "ps_5_0")), hash_of(rays_code("vs", "vs_5_0")), dlaa);
     cam_ini(bypass, text);
 }
 
@@ -359,6 +433,13 @@ static void small_open(scene* s, UINT w, UINT h)
     sm.tone.ps = s->psTone;
     {
         ID3DBlob *v = distort_code("vs", "vs_5_0"), *p = distort_code("ps", "ps_5_0"), *l = distort_code("lens", "ps_5_0"), *k = distort_code("shafts_like", "ps_5_0");
+        static const D3D11_INPUT_ELEMENT_DESC k_quad[] = { { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
+        ID3DBlob *rv = rays_code("vs", "vs_5_0"), *rp = rays_code("ps", "ps_5_0");
+        void* made = make_shader(0x24, CODE(rv));
+        sm.rays.vs = *(ID3D11VertexShader**)made;
+        sm.rays.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(rp)) - 4);
+        sm.rays.layout = make_layout(k_quad, 2, made);
+        ID3D10Blob_Release(rv); ID3D10Blob_Release(rp);
         sm.corner_vs = *(ID3D11VertexShader**)make_shader(0x24, CODE(v));
         sm.distort.vs = sm.corner_vs;
         sm.distort.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(p)) - 4);
@@ -379,7 +460,7 @@ static void small_close(scene* s)
     int i;
     rt_switch(2);
     for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
-    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps);
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout);
     cam_close(s);
 }
 
@@ -419,8 +500,9 @@ static int small_plain(void)
     load_plugin();
     small_open(&s, W, H);
     a = next_shot(e);
-    sm.bend = 1;
+    sm.bend = sm.ray = 1;
     hud = small_frame(&s, a);
+    check("light shafts at full size: the game's shader has the right directions", !sm.ray_ours && sm.ray_off < 0.002);
     check("distortion at full size: the game's shader moves the picture by 0.1 and -0.05", !sm.bend_ours && fabs(sm.moved[0] - 0.1) < 0.002 && fabs(sm.moved[1] + 0.05) < 0.002);
     a = next_shot(e);
     check("the first views are whole", view_is_whole(a));
@@ -451,7 +533,9 @@ static int small_plain(void)
     sm.bend = 3;
     small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
     check("a shader that names the constant but does not use it, as for the light shafts, is left alone", !sm.bend_ours && fabs(sm.moved[0]) < 0.002 && fabs(sm.moved[1]) < 0.002);
-    sm.bend = 0;
+    printf("        directions of the light shafts are off by %.4f\n", sm.ray_off);
+    check("light shafts in a small scene: the same directions as at full size", sm.ray_ours && sm.ray_off < 0.002);
+    sm.bend = sm.ray = 0;
     check("the same while the game's draws are predicated", all_whole());
     DROP(rt.predicate);
 

@@ -185,6 +185,8 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
 {
     void* shader = NULL;
     int material = -1, distortion = 0;
+    UINT size[2];
+    float jitter[2];
     if (state && (!g_done || g_shafts) && roundtrip_wanted()) {
         shader = *(void**)(state - 8 + 0x3C);
         if (shader) {
@@ -203,14 +205,11 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
     }
     o_set_state(r, edx, state);
     // The game has bound its shaders now, and it binds them again with every state.
-    if (distortion || material >= 0) {
-        ID3D11PixelShader* ours;
-        UINT size[2];
-        float jitter[2];
-        if (r->context && camera_small(&size[0], &size[1], jitter)) {
-            ours = distortion ? small_scene_distortion() : small_scene_material(material, size[0], size[1]);
-            if (ours) ID3D11DeviceContext_PSSetShader(r->context, ours, NULL, 0);
-        }
+    if (state && !g_done && r->context && camera_small(&size[0], &size[1], jitter)) {
+        void* vertex = *(void**)(state - 8 + 0x38);
+        ID3D11PixelShader* ours = distortion ? small_scene_distortion() : material >= 0 ? small_scene_material(material, size[0], size[1]) : NULL;
+        if (ours) ID3D11DeviceContext_PSSetShader(r->context, ours, NULL, 0);
+        if (vertex && shaders_hash(vertex) == g_cfg.rays_shader) small_scene_rays(r->context, size[0], size[1]);
     }
 }
 
