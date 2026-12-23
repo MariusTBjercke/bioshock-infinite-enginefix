@@ -9,6 +9,11 @@
 #include "captions.h"
 #include "kept_save.h"
 
+// The flicker fix on its own, with a piece of memory for the game.
+uintptr_t g_base, g_end;
+void logf_(const char* fmt, ...) { (void)fmt; }
+#include "near_plane.c"
+
 #define THREADS 60
 
 static HANDLE g_go;
@@ -75,6 +80,45 @@ static int captions_ok(const wchar_t* t, int len)
     }
     while (at < len && (t[at] == L' ' || t[at] == L'\r')) at++;
     return at == len;
+}
+
+static void test_near(void)
+{
+    static BYTE controller[0x2000], camera[0x400], pawn[0x2000], gun[0x1000], vigor[0x1000], other[0x1000];
+    typedef float (__fastcall *near_t)(const void*);
+    const char* ini = ".\\build\\test\\near.ini";
+    near_t ask;
+    BYTE* p = (BYTE*)VirtualAlloc(NULL, 0x830000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    if (!p) { check("memory for the flicker test", 0); return; }
+    g_base = (uintptr_t)p;
+    memcpy(p + RVA_NEAR_PLANE, k_old, sizeof k_old);
+    memcpy(p + RVA_IS_ZOOMED, k_is_zoomed, sizeof k_is_zoomed);
+    memcpy(p + RVA_IN_HANDS, k_in_hands, sizeof k_in_hands);
+    WritePrivateProfileStringA("fixes", "distant_flicker", "3", ini);
+    near_plane_install(ini);
+    ask = (near_t)(void*)(p + RVA_NEAR_PLANE);
+    *(float*)(camera + OVERRIDE_NEAR) = 10;
+    *(void**)(controller + CAMERA_OVERRIDE) = camera;
+    check("near limit: three times the game's, also without a pawn", ask(controller) == 30);
+    *(void**)(controller + CONTROLLER_PAWN) = pawn;
+    *(void**)(pawn + PAWN_RIGHT) = gun; *(void**)(gun + WEAPON_PAWN) = pawn;
+    *(void**)(pawn + PAWN_LEFT) = vigor; *(void**)(vigor + WEAPON_PAWN) = pawn;
+    *(DWORD*)(gun + WEAPON_FLAGS) = ~WEAPON_ZOOMED;
+    check("near limit: the same with a weapon that is not aimed", ask(controller) == 30);
+    *(DWORD*)(gun + WEAPON_FLAGS) = WEAPON_ZOOMED;
+    check("near limit: the game's own while aiming", ask(controller) == 10);
+    *(float*)(camera + OVERRIDE_NEAR) = 15;
+    check("near limit: and the sniper rifle's", ask(controller) == 15);
+    *(float*)(camera + OVERRIDE_NEAR) = 10;
+    *(DWORD*)(gun + WEAPON_FLAGS) = 0;
+    check("near limit: until the weapon is down", ask(controller) == 10);
+    Sleep(LOWERING_MS + 100);
+    check("near limit: then three times again", ask(controller) == 30);
+    *(void**)(pawn + PAWN_RIGHT) = other; *(DWORD*)(other + WEAPON_FLAGS) = ~0u;
+    check("near limit: something that is no weapon of this pawn does not count", ask(controller) == 30);
+    *(void**)(pawn + PAWN_RIGHT) = (void*)16;
+    check("near limit: a bad pointer does no harm", ask(controller) == 30);
+    g_base = 0;
 }
 
 // "BioShockInfinite.exe <UTF-16 text file>": every line is a transcript.
@@ -207,6 +251,7 @@ int main(int argc, char** argv)
     for (i = 0; i < 699; i++) longText[i] = L'a';
     check("captions: one endless word", captions_ok(longText, 699));
     test_kept();
+    test_near();
     g_go = CreateEventA(NULL, TRUE, FALSE, NULL);
     a = run("without the plugin, default size", 0, 0, 64);
     if (!LoadLibraryA("build\\test\\bioshock_infinite_enginefix.asi")) { printf("cannot load the plugin\n"); return 1; }

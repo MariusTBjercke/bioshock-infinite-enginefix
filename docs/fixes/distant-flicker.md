@@ -40,6 +40,25 @@ moment after a shot. In that session's log the game's limit goes from 10 to 15 f
 time, and the fix made that 30. The likely reason is that the sight is nearer than 30 units and the recoil
 moves it. Since then only the normal limit is multiplied. Seen in the game on 2026-12-23: the sight is there.
 
+## Other weapons while aiming
+
+Reported 2026-12-23 with factor 2: the carbine is cut open while aiming. Each weapon has a limit of its own for aiming
+(`XWeapon.FirstPersonZoomedNearClipPlane`, `+0x850`), which the game gives to the camera when the player aims (`0x826CE0`). The
+sniper rifle's is 15; in the log the limit stayed at 10 for the rest, which looks like the normal one and was multiplied.
+
+So while the player aims, and for half a second after it, the game's value is returned as it is. How it knows:
+
+| | |
+|---|---|
+| Player's controller `+0x1FC` | the pawn |
+| Pawn `+0x1DE4`, `+0x1DE8` | what is in the hands (`0x6B5420`, 42 bytes checked) |
+| Weapon `+0xD88` | the pawn that holds it; must be this one |
+| Weapon `+0x3F4`, bit 22 | `bZoomed`, as the game's own `AXWeapon::IsZoomed` reads it (`0x825980`, 13 bytes checked) |
+
+If that code is not as expected, the limit is multiplied also while aiming, and the log says so. The camera's own flag for a locked field of
+view is set while aiming too, but other mods that change the field of view may use it. While aiming, buildings far away can
+flicker as without the fix. Tested in the stand-in; not seen in the game yet.
+
 ## Verified
 
 2026-12-20, one save, same session, series of close-ups of the hotel:
@@ -51,5 +70,5 @@ moves it. Since then only the normal limit is multiplied. Seen in the game on 20
 | 4 | 8 | the same in all |
 
 With 2, a melee swing and standing against a railing show nothing cut open; with 4, the pistol, also crouched.
-Not tried: aiming, vigors, other weapons, scripted scenes, sky-lines, walls up close, the DLCs, and
+Not tried: vigors, other weapons, scripted scenes, sky-lines, walls up close, the DLCs, and
 effects that read the depth (fog, ambient occlusion) beyond looking at this view.

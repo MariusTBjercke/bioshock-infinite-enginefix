@@ -6,6 +6,10 @@
 
 - All modes, DLAA too: the TV static on the things that Elizabeth's tears bring stays as the game draws it. DLSS smoothed it away.
 
+**Engine Fix**
+
+- `distant_flicker` above 1: weapons are no longer cut open while aiming. The game's own limit is used until the weapon is down again.
+
 ## 0.1.2 (2026-12-23)
 
 **DLSS**
