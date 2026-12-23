@@ -4,7 +4,9 @@ param(
   # Run the test on the graphics card instead. Not while a game is running.
   [switch]$Hardware,
   # Run DLAA itself in the stand-in, on an RTX card. Needs dlaa\external\ngx\nvngx_dlss.dll.
-  [switch]$Dlaa
+  [switch]$Dlaa,
+  # Only compare the game's materials from dlaa\tools\game_shaders.py, in software (tests\material_compare.c).
+  [string]$Materials
 )
 
 # Builds the 32-bit game plugin dlaa\build\game\bioshock_infinite_dlaa.asi. Needs only Visual
@@ -33,6 +35,13 @@ function Invoke-Cl([string]$name, [string[]]$files, [string[]]$compile, [string]
   Set-Content -LiteralPath $rsp -Value ($all -join "`r`n") -Encoding ascii
   cmd /d /c "call `"$vcvarsall`" x86 >nul && cl @`"$rsp`" /link /MACHINE:X86 $link"
   if ($LASTEXITCODE -ne 0) { throw "Building $name failed with exit code $LASTEXITCODE" }
+}
+
+if ($Materials) {
+  $compare = Join-Path $out "material_compare.exe"
+  Invoke-Cl "material_compare" @((Join-Path $root "tests\material_compare.c"), (Join-Path $source "corner_shader.c")) @() "d3d11.lib dxguid.lib d3dcompiler.lib /OUT:`"$compare`""
+  & $compare $Materials
+  exit $LASTEXITCODE
 }
 
 # The shaders become headers, so the game needs no compiler.

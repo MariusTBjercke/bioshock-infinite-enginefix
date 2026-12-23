@@ -72,6 +72,28 @@ Because of ASLR, write every address as an RVA and resolve it from `g_base`.
 - Before a commit: `powershell -ExecutionPolicy Bypass -File tools\check-repo.ps1`.
 - No debugger attach on the running game: prefer passive logging, and read dumps offline.
 
+## Specialist passes
+
+Project skills live in `.agents/skills/` (read by Codex and other harnesses) and as identical copies in
+`.claude/skills/` (read by Claude Code). Load the one that matches the work before starting it; when
+delegating, name the skill in the subagent's prompt. Each skill ends with a ready delegation prompt.
+
+| Skill | Load it when |
+|---|---|
+| `bsi-game-re` | finding or proving something inside `BioShockInfinite.exe` |
+| `bsi-shaders` | a picture is wrong with DLSS, or work on the game's shaders, a trace or the small scene |
+| `bsi-runtime-test` | card tests, installing a build, asking for a check in the game, reading logs |
+| `bsi-review` | a change looks finished, or code should be searched for defects |
+| `bsi-release` | preparing a version, the two zips and the GitHub release |
+| `bsi-skill-set` | deciding where new knowledge goes, or changing these skills and agents |
+
+Claude Code also has subagents in `.claude/agents/` that preload those skills: `bsi-re-analyst`,
+`bsi-shader-analyst` and `bsi-reviewer`. They are read when a session starts.
+
+- Edit skills in `.agents/skills/` only, then run `tools\sync-agent-skills.ps1` (`-Check` reports drift).
+- A skill routes and reminds; facts belong in `docs/`, rules in this file.
+- Subagents report; they do not commit.
+
 ## Language
 
 English in the repo, Norwegian in chat with the owner. No AI attribution in git.

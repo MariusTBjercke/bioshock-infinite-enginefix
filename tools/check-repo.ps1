@@ -3,7 +3,7 @@
   The checks a CI would run, for a repository that cannot have one.
 
 .DESCRIPTION
-  Every behaviour test needs the game, so this covers what can be checked here:
+  Every behaviour test needs the game, so this covers what can be checked here: skill copies,
   versions (once CHANGELOG.md and src/version.h exist), the fixes index, and what must not be in
   tracked files. Grow it as the project grows: a rule a script can check belongs here.
 
@@ -27,6 +27,10 @@ function Report([string]$name, [string[]]$problems) {
     Write-Output "FAIL  $name"
     $problems | ForEach-Object { Write-Output "      $_" }
 }
+
+# Skill copies
+$sync = @(& powershell -NoProfile -ExecutionPolicy Bypass -File tools\sync-agent-skills.ps1 -Check)
+Report 'skills in sync' $(if ($LASTEXITCODE -ne 0) { $sync } else { @() })
 
 # Versions
 if ((Test-Path CHANGELOG.md) -and (Test-Path src\version.h)) {
@@ -73,7 +77,7 @@ Report 'nothing forbidden tracked' $forbidden
 
 # Machine paths, Steam IDs and pointers to personal notes. AGENTS.md and the conventions
 # describe these folders, the skills and agents use them, and this script names the patterns.
-$allowed = '^(AGENTS\.md|docs/conventions\.md|\.gitignore|tools/check-repo\.ps1)'
+$allowed = '^(AGENTS\.md|docs/conventions\.md|\.gitignore|\.agents/|\.claude/|tools/check-repo\.ps1)'
 $patterns = @(
     'C:[\\/]Users[\\/]',
     'SteamLibrary',

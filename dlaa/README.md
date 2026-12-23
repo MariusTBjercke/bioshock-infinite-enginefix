@@ -13,6 +13,9 @@ DLAA on it ([DLAA in the game](#dlaa-in-the-game)).
   Performance), with a quality mode, and a flag for display-encoded (LDR) colour.
 - `--copy-only` for the helper: no NVIDIA file needed, takes only frames with the bypass flag, works on
   every adapter.
+- `tools/game_shaders.py` (new): extracts the game's shaders that use a given texture or constant.
+- `tests/material_compare.c` (new): draws the materials that read the scene, with and without the plugin's change, in
+  software and compares them (`build-game.ps1 -Materials <folder>`).
 - `tests/bench_client.cpp` (new): a 32-bit stand-in that measures time and address space, and
   with `--check` compares the picture with a supersampled reference.
 
