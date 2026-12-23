@@ -87,15 +87,17 @@ static UINT bound(const unsigned char* d, UINT n, UINT type, const char* name)
     return ~0u;
 }
 
-// The constant has to be the first of its buffer.
-static int constant_is_first(const unsigned char* d, UINT n)
+// The constant has to be the first of its buffer, and used. The game's own shaders for the light shafts name it too,
+// but get their place from the vertex shader, already in the corner: they are right as they are.
+static int constant_is_used(const unsigned char* d, UINT n)
 {
     UINT i, count = rd32(d), at = rd32(d + 4);
     for (i = 0; i < count && at <= n && (i + 1) * 24 <= n - at; i++) {
         const unsigned char* b = d + at + i * 24;
         UINT v = rd32(b + 8);
         if (is_text(d, n, rd32(b), "PSOffsetConstants"))
-            return rd32(b + 4) && v <= n && n - v >= 16 && !rd32(d + v + 4) && is_text(d, n, rd32(d + v), "ScreenPositionScaleBias");
+            return rd32(b + 4) && v <= n && n - v >= 16 && !rd32(d + v + 4) && rd32(d + v + 12) & 2 &&
+                   is_text(d, n, rd32(d + v), "ScreenPositionScaleBias");
     }
     return 0;
 }
@@ -126,7 +128,7 @@ static int read_slots(const unsigned char* p, UINT size, slots* s)
         s->color = bound(d, n, 2, "SceneColorTexture");   // type 2: texture, 0: constant buffer
         s->depth = bound(d, n, 2, "SceneDepthTexture");
         s->constants = bound(d, n, 0, "PSOffsetConstants");
-        return s->color != ~0u && s->constants != ~0u && constant_is_first(d, n);
+        return s->color != ~0u && s->constants != ~0u && constant_is_used(d, n);
     }
     return 0;
 }

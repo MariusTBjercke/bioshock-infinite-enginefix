@@ -119,6 +119,11 @@ place, so it bulged 1.5 times too much in Quality. A search of all 1396 packages
 pixel shaders that read `SceneColorTexture` and use `ScreenPositionScaleBias`; 73 of them read `SceneDepthTexture` too.
 All get their place from that constant, the first of `PSOffsetConstants`, and read with `sample` or `sample_l`.
 
+Two of the game's 363 global shaders name the scene and that constant too, `d099161a8b92acee` (the light
+shafts) and `56025b8a88cf380b`. They do not use the constant, their place comes from the vertex shader and is right already. The
+first build changed the former as well, and the light shafts shone from the wrong place in the main menu. So a shader is only
+changed when it is marked as using the constant.
+
 `corner_shader.c` changes the bytecode of such a shader when it is first bound while the scene is small: the constant is
 scaled up to full size in a new register, the shader works everything out as at full size, and only the place of each
 read of colour or depth is scaled down and kept inside the corner. So distances that come from constants or textures,

@@ -16,9 +16,9 @@ static struct {
     ID3D11ShaderResourceView *cube, *flat;
     int depth_whole;                       // between the insert point and tone mapping
     int no_insert_point, other_function, no_depth, other_matrix;
-    game_state distort, lens;              // the game's shaders that apply distortion and read the scene beside its place, as the rifle's lens does
+    game_state distort, lens, shafts_like;              // the game's shaders that apply distortion and read the scene beside its place, as the rifle's lens does
     ID3D11VertexShader* corner_vs;
-    int bend, bend_ours;                   // draw with 1: distort, 2: lens; the shader was not the game's
+    int bend, bend_ours;                   // draw with 1: distort, 2: lens, 3: shafts_like; the shader was not the game's
     double moved[2];                       // how far the picture moved, 1 is its whole width or height
     double off;                  // worst difference in the colour, away from the edges
 } sm;
@@ -54,6 +54,7 @@ static const char k_distort[] =
     "float4 lens(float2 at : TEXCOORD0) : SV_Target { float4 m = AccumulatedDistortionTexture.Sample(A, at);\n"
     "  float2 clip = at / SceneColorRect.zw * float2(2, -2) + float2(-1, 1); float2 own = clip * ScreenPositionScaleBias.xy + ScreenPositionScaleBias.wz;\n"
     "  return float4(SceneColorTexture.Sample(S, own + m.xy * 0.08).rgb, 0); }\n"
+    "float4 shafts_like(float2 at : TEXCOORD0) : SV_Target { return float4(SceneColorTexture.Sample(S, at).rgb, MinZ_MaxZRatio.x); }\n"
     "void vs(uint i : SV_VertexID, out float2 at : TEXCOORD0, out float4 p : SV_Position)\n"
     "{ float2 c = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0); at = c * SceneColorRect.zw; p = float4(c.x * 2 - 1, 1 - c.y * 2, 0, 1); }\n";
 
@@ -81,7 +82,7 @@ static void bend(scene* s, int w, int h)
     ID3D11PixelShader* ps;
     D3D11_MAPPED_SUBRESOURCE m;
     UINT n = 1;
-    game_state* use = sm.bend == 2 ? &sm.lens : &sm.distort;
+    game_state* use = sm.bend == 3 ? &sm.shafts_like : sm.bend == 2 ? &sm.lens : &sm.distort;
     const unsigned short* c;
     rect[2] = (float)w / s->w; rect[3] = (float)h / s->h;
     b = buffer(s, 16, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, rect);
@@ -357,13 +358,16 @@ static void small_open(scene* s, UINT w, UINT h)
     sm.tone.vs = s->vsQuad;
     sm.tone.ps = s->psTone;
     {
-        ID3DBlob *v = distort_code("vs", "vs_5_0"), *p = distort_code("ps", "ps_5_0"), *l = distort_code("lens", "ps_5_0");
+        ID3DBlob *v = distort_code("vs", "vs_5_0"), *p = distort_code("ps", "ps_5_0"), *l = distort_code("lens", "ps_5_0"), *k = distort_code("shafts_like", "ps_5_0");
         sm.corner_vs = *(ID3D11VertexShader**)make_shader(0x24, CODE(v));
         sm.distort.vs = sm.corner_vs;
         sm.distort.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(p)) - 4);
         sm.lens.vs = sm.corner_vs;
         sm.lens.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(l)) - 4);
         ID3D10Blob_Release(v); ID3D10Blob_Release(p); ID3D10Blob_Release(l);
+        sm.shafts_like.vs = sm.corner_vs;
+        sm.shafts_like.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(k)) - 4);
+        ID3D10Blob_Release(k);
     }
     rt.camera = small_draw;
     rt.seen = small_seen;
@@ -375,7 +379,7 @@ static void small_close(scene* s)
     int i;
     rt_switch(2);
     for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
-    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps);
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps);
     cam_close(s);
 }
 
@@ -444,6 +448,9 @@ static int small_plain(void)
     small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
     printf("        the material moves the small picture by %.4f and %.4f of its size\n", sm.moved[0], sm.moved[1]);
     check("a material that reads the scene, in a small scene: as far as at full size", sm.bend_ours && log_has("fits the small scene now") && !log_has("left as it is") && fabs(sm.moved[0] - 0.032) < 0.002 && fabs(sm.moved[1] - 0.016) < 0.002);
+    sm.bend = 3;
+    small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+    check("a shader that names the constant but does not use it, as for the light shafts, is left alone", !sm.bend_ours && fabs(sm.moved[0]) < 0.002 && fabs(sm.moved[1]) < 0.002);
     sm.bend = 0;
     check("the same while the game's draws are predicated", all_whole());
     DROP(rt.predicate);
