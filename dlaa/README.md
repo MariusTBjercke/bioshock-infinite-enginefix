@@ -192,6 +192,11 @@ is downloaded by the player. The helper's base, dsf-enhanced, is MIT and must be
 **Tears** (`game/tear_static.c`, `tears=1`). The TV static on things from Elizabeth's tears is kept out of DLSS and put on the finished
 picture. [How](../docs/dlaa-upscaling.md)
 
+**Infinite Advanced Configurator** (`game/configurator.c`, `[compatibility] advanced_configurator=1`). A patch for that mod's VBAO, which
+looks too far when the scene is drawn small: one number in the mod's memory follows the size of the scene and gets its own value
+back afterwards. Only for version 0.1.38, known by its header, the code and the numbers. Without the mod nothing is done or
+logged; for another version there is one line in the log.
+
 **Not solved:** leaves and water have only the camera's motion, so they may smear. So do the shadows of characters and
 moving things, things that turn more than 30 degrees in a frame, and what is seen through something translucent. Advanced
 Configurator's ambient occlusion does not know the jitter and may shimmer. How the shadow cascades are fitted with

@@ -197,9 +197,11 @@ picture of the full size, cells of 24 x 24 pixels averaged, 1920x1080 and 1280x7
   plus half of what the cut to whole pixels takes away.
 - SSAO looks away by parts of the whole texture, in directions `noise * 2 - 1`. Those become shorter; the depth it compares with stays.
   At the right and bottom edge it can still read outside the corner (one cell of 3354 was off by 0.25).
-- **VBAO of Advanced Configurator is not corrected.** It looks 60 units away, but at most 10 % of the height of the depth *texture*
+- **VBAO of Advanced Configurator** has the same fault. It looks 60 units away, but at most 10 % of the height of the depth *texture*
   (`aoParams.w`; version 0.1.38, code at `0x5E7A0` to `0x5E7BC`, the 0.1 at `0x19A614`). In Quality that is 216 pixels of 1440 instead of 144. The limit
   counts for all that is nearer than about 600 units, so most of what one stands beside. The view's height instead of the texture's would be right.
+  `configurator.c` makes the 0.1 smaller by small / full while the scene is small. Shown by reading the mod's shader and code and by a
+  stand-in for the mod; the picture itself has not been compared. Its contact shadows are drawn in the same step and were not looked at.
 
 **Looked at and right** (review of 2026-12-23): level of detail and draw distance of static meshes, decals and particles go by
 distance, not pixels. Texture streaming uses the game thread's full-size view; `0x4A189A` is streaming for scene captures. Lights and

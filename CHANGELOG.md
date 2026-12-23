@@ -6,6 +6,9 @@
 
 - All modes, DLAA too: the TV static on the things that Elizabeth's tears bring stays as the game draws it. DLSS smoothed it away.
 - Quality, Balanced and Performance: the game's own ambient occlusion no longer reaches too far and gets too dark, at any setting.
+- Quality, Balanced and Performance, with the mod Infinite Advanced Configurator 0.1.38: a compatibility patch gives its
+  VBAO the right width too. It works in memory only, does nothing without the mod or with another version, and
+  `advanced_configurator=0` under `[compatibility]` turns it off.
 
 **Engine Fix**
 

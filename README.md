@@ -33,6 +33,7 @@ and shares the picture with the game on the graphics card.
 - NVIDIA's `nvngx_dlss.dll` is not included. `install-dlss.cmd` in the `dlaa` folder asks first, then downloads it from
   NVIDIA's GitHub page and checks it.
 - Turn off other anti-aliasing (the game's own, SMAA). Works with Infinite Advanced Configurator and without it.
+  For version 0.1.38 of that mod there is a small compatibility patch, in memory only, for its ambient occlusion (VBAO).
 - Leaves and water may smear a little when they move, and the TV static of Elizabeth's tears looks smoother than it should.
 
 How it works, and all the settings: [dlaa/README.md](dlaa/README.md).

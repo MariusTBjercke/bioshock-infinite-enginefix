@@ -39,6 +39,11 @@ Known limits:
 - If something looks wrong, press * to compare, and look at
   bioshock_infinite_dlaa.log.
 
+Infinite Advanced Configurator: not needed, but works together with this. When version 0.1.38
+of it is installed, its ambient occlusion (VBAO) is adapted to Quality, Balanced and
+Performance while the game runs. Its files are not changed. advanced_configurator=0 in
+bioshock_infinite_dlaa.ini turns this off.
+
 Uninstall: delete bioshock_infinite_dlaa.asi, .ini and .log and the dlaa folder from
 Binaries\Win32\scripts.
 

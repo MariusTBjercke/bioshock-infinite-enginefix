@@ -24,6 +24,7 @@
 #include "picture_compare.h"
 #include "small_scene.h"
 #include "pixel_size.h"
+#include "configurator.h"
 #include "tear_static.h"
 #include "texture_bias.h"
 #include "trace.h"
@@ -866,6 +867,7 @@ void roundtrip_frame_end(void)
     if (!g_planned) camera_scene(0, 0);
     if (!g_on && !g_drain) tear_close();
     pixel_size_frame(g_planned ? g_grow : 1);
+    configurator_frame(g_planned ? g_grow : 1);
     // One or two small views may be on their way when this stops, so the hooks stay awake for some frames.
     if (g_planned) g_drain = 4;
     else if (g_drain > 0) g_drain--;

@@ -649,6 +649,7 @@ static int small_plain(void)
     n = small_run(&s, e, 40, SMALL_W, SMALL_H, hud);
     printf("        %d of 42 views small, colour wrong by at most %.5f away from the edges\n", n, sm.off);
     check("40 frames: view restored before the draw; colour, depth and light shafts whole, then the small depth back; HUD and context untouched", n == 42 && all_whole());
+    check("without Advanced Configurator: not a word about it", !log_has("configurator"));
     check("the game's own view is untouched and there is no jitter and no helper", !has_jitter(cam.now) && !log_has("helper: started") && rt_state() == RT_IDLE);
 
     {

@@ -57,7 +57,9 @@ Because of ASLR, write every address as an RVA and resolve it from `g_base`.
 - **An `.asi` plugin, not a proxy DLL.** `dinput8.dll` is taken by BioShock Infinite Mod Loader
   (Ultimate ASI Loader) and by Advanced Configurator. A proxy for players without a loader can
   come later.
-- The plugin patches memory only; the exe, game data, and other mods are never changed. Saves
+- The plugin patches memory only; the exe, game data, and other mods are never changed. One exception, agreed
+  with the owner on 2026-12-23: the DLSS plugin changes one number of Infinite Advanced Configurator in memory
+  (`dlaa/game/configurator.c`), only for the version it knows, with a switch in the ini. Saves
   only through the game's own save function, and only with `[quicksave] enabled=1`.
 - Fixes that work on Windows or the driver (thread stacks) run on every build. Fixes that need a
   game address check the build and the original bytes first.
