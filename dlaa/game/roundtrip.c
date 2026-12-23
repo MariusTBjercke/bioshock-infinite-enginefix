@@ -23,6 +23,7 @@
 #include "motion_pass.h"
 #include "picture_compare.h"
 #include "small_scene.h"
+#include "shadow_size.h"
 #include "texture_bias.h"
 #include "trace.h"
 #include <d3d11_4.h>
@@ -673,6 +674,7 @@ void roundtrip_small_off(const char* why)
 }
 
 // With the lock held, in a frame that got here with everything as it should be: may the next views be made small?
+static float g_grow = 1;
 static void plan_next(const scene_inputs* in)
 {
     UINT size[2] = { 0, 0 };
@@ -687,7 +689,7 @@ static void plan_next(const scene_inputs* in)
         }
     }
     if (size[0] && !ready && (size[0] != g_small[0] || size[1] != g_small[1])) logf_("small scene: %ux%u for %ux%u", size[0], size[1], in->width, in->height);
-    if (size[0]) memcpy(g_small, size, sizeof size);
+    if (size[0]) { memcpy(g_small, size, sizeof size); g_grow = (float)in->height / size[1]; }
     camera_scene(size[0], size[1]);
     g_planned = size[0] != 0;
 }
@@ -850,6 +852,7 @@ void roundtrip_frame_end(void)
     things_frame_end();
     if (camera_small(&width, &height, jitter)) roundtrip_small_off("the scene did not come by the insert point");
     if (!g_planned) camera_scene(0, 0);
+    shadow_size_frame(g_planned ? g_grow : 1);
     // One or two small views may be on their way when this stops, so the hooks stay awake for some frames.
     if (g_planned) g_drain = 4;
     else if (g_drain > 0) g_drain--;

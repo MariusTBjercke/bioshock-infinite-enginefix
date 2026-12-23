@@ -37,6 +37,7 @@ static draw_up_t o_draw_up;
 static void* g_next;           // the pixel shader above is set and has not drawn yet
 static int g_done;             // this frame has had its draw
 static int g_shafts;           // it was drawn small, and the draw that reads the light shafts is still to come
+static int g_back;             // tone mapping draws now; after it the depth goes back into the corner
 static UINT g_small[2];
 static UINT g_width, g_height;
 static ID3D11Texture2D* g_depth_buffer;   // of this frame only: a reference would stop a resize
@@ -153,6 +154,14 @@ static int read_too_early(void)
     return 0;
 }
 
+// After tone mapping: Advanced Configurator may read the whole depth in that draw, and wants the small one later.
+static void after_draw(renderer* r)
+{
+    g_back = 0;
+    __try { small_scene_depth_back(r->context); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception after tone mapping"); }
+}
+
 static void before_draw(renderer* r, const char* draw)
 {
     void* shader = g_next;
@@ -161,10 +170,8 @@ static void before_draw(renderer* r, const char* draw)
     g_next = NULL;
     if (g_done) {            // tone mapping
         g_shafts = 0;
-        __try {
-            small_scene_shafts(r->context, g_small[0], g_small[1], g_width, g_height);
-            small_scene_depth_back(r->context);
-        }
+        g_back = 1;
+        __try { small_scene_shafts(r->context, g_small[0], g_small[1], g_width, g_height); }
         __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception at tone mapping"); }
         return;
     }
@@ -192,8 +199,8 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
         if (shader) {
             uint64_t hash = shaders_hash(shader);
             distortion = !g_done && hash == g_cfg.distortion_shader;
-            if (!g_done && g_cfg.materials) material = shaders_reads_scene(shader);
-            if (hash != (g_done ? g_cfg.shafts_shader : g_cfg.rt_shader)) shader = NULL;
+            if (!g_done && g_cfg.materials) material = shaders_uses_place(shader);
+            if (g_done ? hash != g_cfg.shafts_shader && hash != g_cfg.shafts_shader2 : hash != g_cfg.rt_shader) shader = NULL;
         }
     }
     g_next = shader;
@@ -219,6 +226,7 @@ static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, v
     if (g_cfg.camera && !g_depth_buffer && !g_done && g_looked < 500 && camera_seen()) find_depth_buffer(r);
     if (g_next) before_draw(r, "DrawIndexedPrimitive");
     o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+    if (g_back) after_draw(r);
     if (characters_expected() && !b) characters_drawn(r, r->context, (int)c, (UINT)f, (UINT)g);
     if (things_expected() && !b) things_drawn(r, r->context, a, (int)c, (UINT)f, (UINT)g);
 }
@@ -227,12 +235,13 @@ static void __fastcall draw_up(renderer* r, void* edx, void* a, void* b, void* c
 {
     if (g_next) before_draw(r, "DrawIndexedPrimitiveUP");
     o_draw_up(r, edx, a, b, c, d, e, f, g, h);
+    if (g_back) after_draw(r);
 }
 
 void insert_point_frame_end(UINT width, UINT height)
 {
     g_next = NULL;
-    g_done = g_shafts = 0;
+    g_done = g_shafts = g_back = 0;
     g_width = width;
     g_height = height;
     drop_depth_buffer();

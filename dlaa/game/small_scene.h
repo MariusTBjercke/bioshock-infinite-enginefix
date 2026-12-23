@@ -19,7 +19,7 @@ int small_scene_sharpen(const scene_inputs* in, float sharpness);
 void small_scene_depth_back(ID3D11DeviceContext* c);
 // The game's shader that applies distortion, for a scene in the corner. NULL when nothing is open.
 ID3D11PixelShader* small_scene_distortion(void);
-// A material of the game that reads the scene (its number in shader_store.h), for a scene of this size in the corner.
+// A material of the game that is wrong in the corner (its number in shader_store.h), for a scene of this size in the corner.
 // NULL when it could not be made.
 ID3D11PixelShader* small_scene_material(int record, UINT width, UINT height);
 // For the game's first pass of the light shafts, after it has set its shaders: the vertex shader for a scene of this

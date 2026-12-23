@@ -130,9 +130,17 @@ read of colour or depth is scaled down and kept inside the corner. So distances 
 and patterns that are looked up by the place on the screen, are right as well. The checksum is worked out again. If
 anything is not as expected, the game's shader stays and the log says so. `[dlaa] materials=0` turns it off.
 
-How it was checked: `dlaa/tests/material_compare.c` draws all 192 in software (WARP) with made-up inputs, with a full-size scene
-and with the corner, and compares. Without the change 185 differ by more than 0.3 %, with it none (0.22 % at most, at the edge
-of the picture). In the game only the lens has been looked at.
+**Wider since the review of the same day.** Materials that do not read the scene can use the place on the screen too: for a
+scrolling pattern, or for a reflection that was drawn from another place (the wash basin in the lighthouse, water in
+Rapture at the end). In a corner that picture is 1.5 times too large and displaced. So the rule is now what a
+shader does with the place, not which texture it names: if the constant goes straight into a read of a texture of the
+screen's size, the shader is right and left alone; everything else is changed. The textures of the screen's size are listed in
+`corner_shader.c`; one that is missing there would be read in the wrong place.
+
+How it was checked: `dlaa/tests/material_compare.c` draws materials in software (WARP) with made-up inputs, with a full-size
+scene and with the corner, and compares, also those that are left alone. Of 7883 SM5 materials of the game and its add-ons
+that name the constant, 952 do not use it, 5803 are left alone and 1128 are changed; none differs by more than 0.3 %
+(0.22 % at most, at the edge of the picture). In the game only the rifle's lens has been looked at.
 
 **Light shafts need another vertex shader** (found 2026-12-23: in the main menu they were gone in Quality). The first pass,
 vertex shader `7a03fde08a95596b` with pixel shader `d099161a8b92acee`, draws a quad in the corner of the quarter-size target
@@ -141,6 +149,21 @@ vertex's place in that target. In Quality the scene's right edge got the directi
 masks by the distance between that point in the world and the light, so nearly everything was masked away. The plugin binds
 `rays` in `small_scene.hlsl` instead, with the place in the scene. The blur passes are right: the game works out their
 constants (`0x4E4250`) from the rectangle. From the code and in software; not seen in the game when this was written.
+
+**Shadow maps of characters and things** (found 2026-12-23 in two traces from the same spot): the game picks their size, and how
+far away they fade, from the thing's size in pixels times `ShadowTexelsPerPixel` (`0x131921C`; four reads, at `0x59FB12`,
+`0x5A0654`, `0x5A1122` and `0x5ACE32`). In Quality the same mesh got 128x128 instead of 256x128. `shadow_size.c` points the four
+reads at a copy that is multiplied by full / small. The setting itself is not written, since the game saves its settings and it would
+grow with every start. `[dlaa] shadows=0` turns it off.
+
+**The small depth goes back after the tone mapping draw**, not before it: Advanced Configurator can replace that shader with one
+that reads the depth (`CleanDepthOfField`). The game's second tone mapping shader, `4166f71cb97bbdc7`, is known now as well; it
+is in none of the traces.
+
+**Known and not corrected:** the game's own ambient occlusion, for players without Advanced Configurator's VBAO. HDAO (compute shaders
+`f16641f4b22e2d04`, `51d074f41d0be508`) takes its size from the whole target and works out positions with `uv * 2 - 1`, so in a
+corner the middle of the view is in the wrong place: drawn in software, about 5 % of the pixels were off by more than 0.05. SSAO
+(`a04b6537435551d5`) has a radius in parts of the texture, 1.5 times too wide in Quality. Neither has been looked at in the game.
 
 ## 3. Choices
 

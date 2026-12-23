@@ -1,8 +1,9 @@
-// Glass, water, the lens of the sniper rifle and some 150 more materials read the scene beside their own place, by a
-// distance in parts of the whole texture. With the scene in a corner that is full / small times too far.
+// Glass, water, the lens of the sniper rifle and more materials read the scene beside their own place, by a distance
+// in parts of the whole texture. With the scene in a corner that is full / small times too far. Others look up a
+// pattern or a reflection by the place on the screen, which then is too large and not where it belongs.
 //
-// All of them get their place from one constant, ScreenPositionScaleBias. So the shader is changed to work out
-// everything as at full size, and only the place where it reads the scene's colour or depth is made smaller:
+// All of them get that place from one constant, ScreenPositionScaleBias. So the shader is changed to work out
+// everything as at full size, and only the place where it reads a texture of the screen's size is made smaller:
 //   first      S = ScreenPositionScaleBias * full / small, and S wherever the constant was
 //   each read  U = min(saturate(place * small / full), the last pixel of the corner), and U as the place.
 //              A place that is no number becomes 0, as in the sampler (motion blur of a thing that stands still)
@@ -69,7 +70,12 @@ static void checksum(const unsigned char* code, UINT size, UINT h[4])
 
 // ---- what the shader names ----------------------------------------------
 
-typedef struct { UINT color, depth, constants; } slots;   // depth ~0u: not read
+#define SCREENS 8
+typedef struct { UINT screen[SCREENS], constants; } slots;   // ~0u: not read
+
+// All that materials read with the scene in the corner. Any other texture is a picture of its own.
+static const char* const k_screen[SCREENS] = { "SceneColorTexture", "SceneDepthTexture", "SceneDepthTextureSmall", "DiffuseLightingTexture",
+    "SpecularLightingTexture", "MaterialBufferTexture", "LightAttenuationTexture", "LightAttenuationTextureL" };
 
 static int is_text(const unsigned char* d, UINT n, UINT at, const char* text)
 {
@@ -120,23 +126,16 @@ static UINT parts_of(const unsigned char* p, UINT size)
 
 static int read_slots(const unsigned char* p, UINT size, slots* s)
 {
-    UINT i, n, parts = parts_of(p, size);
+    UINT i, k, n, parts = parts_of(p, size);
     for (i = 0; i < parts; i++) {
         const unsigned char* d = part_at(p, size, i, &n);
         if (!d || memcmp(d, "RDEF", 4) || n < 28) continue;
         d += 8;
-        s->color = bound(d, n, 2, "SceneColorTexture");   // type 2: texture, 0: constant buffer
-        s->depth = bound(d, n, 2, "SceneDepthTexture");
+        for (k = 0; k < SCREENS; k++) s->screen[k] = bound(d, n, 2, k_screen[k]);   // type 2: texture, 0: constant buffer
         s->constants = bound(d, n, 0, "PSOffsetConstants");
-        return s->color != ~0u && s->constants != ~0u && constant_is_used(d, n);
+        return s->constants != ~0u && constant_is_used(d, n);
     }
     return 0;
-}
-
-int corner_shader_fits(const void* code, UINT size)
-{
-    slots s;
-    return read_slots((const unsigned char*)code, size, &s);
 }
 
 // ---- the instructions ---------------------------------------------------
@@ -186,20 +185,112 @@ static void put4(tokens* o, float a, float b, float c, float d)
     o->n += 4;
 }
 
+#define OPERANDS 8
+// The operands of one instruction. "head": where they start.
+static int read_operands(const UINT* t, UINT length, operand a[OPERANDS], UINT* n, UINT* head)
+{
+    UINT at = 1, i;
+    for (i = 0; t[i] >> 31; i++) if (++at >= length) return 0;   // SM5 says more about the texture
+    *head = at;
+    for (*n = 0; at < length; at += a[(*n)++].length)
+        if (*n == OPERANDS || !read_operand(t, at, length, &a[*n], 0)) return 0;
+    return 1;
+}
+
+static int is_screen(const slots* s, const operand* a)
+{
+    int k;
+    for (k = 0; k < SCREENS; k++) if (a->type == IS_TEXTURE && a->index[0] == s->screen[k]) return 1;
+    return 0;
+}
+
+// ---- is it wrong in the corner? -----------------------------------------
+// Not when the place goes from the constant straight into a read of the screen's textures, as in most materials.
+
+enum { OP_BREAKC = 3, OP_CONTINUEC = 8, OP_DISCARD = 13, OP_DP2 = 15, OP_DP3 = 16, OP_DP4 = 17, OP_ENDIF = 21, OP_ENDLOOP = 22, OP_ENDSWITCH = 23,
+       OP_IF = 31, OP_IMUL = 38, OP_LOOP = 48, OP_MAD = 50, OP_RETC = 63, OP_SWITCH = 76, OP_SINCOS = 77, OP_UDIV = 78, OP_UMUL = 81, OP_SWAPC = 142 };
+
+static UINT parts_read(UINT token, UINT wanted)
+{
+    UINT i, parts = 0;
+    if ((token & 3) != 2) return 15;
+    if (((token >> 2) & 3) == 2) return 1u << ((token >> 4) & 3);
+    if (((token >> 2) & 3) == 0) return (token >> 4) & 15;
+    for (i = 0; i < 4; i++) if (wanted >> i & 1) parts |= 1u << ((token >> (4 + 2 * i)) & 3);
+    return parts;
+}
+
+// 1: it is, or it is not understood well enough to say no.
+static int is_wrong(const UINT* t, UINT count, const slots* s)
+{
+    static const UCHAR k_no_result[] = { OP_BREAKC, OP_CONTINUEC, OP_DISCARD, OP_IF, OP_RETC, OP_SWITCH };
+    unsigned char place[256] = { 0 };      // the parts of each register that hold the place on the screen
+    int pass, depth;
+    for (pass = 0; pass < 2; pass++) {     // twice, for what a loop brings back to its start
+        UINT at = 2, length;
+        for (depth = 0; at < count; at += length) {
+            operand a[OPERANDS];
+            UINT op = t[at] & 0x7FF, n, head, i, results = 1, wanted = 15;
+            int screen = 0, constant = 0;
+            length = op == OP_CUSTOM ? (at + 1 < count ? t[at + 1] : 0) : (t[at] >> 24) & 127;
+            if (!length || length > count - at) return 1;
+            if (is_declaration(op)) continue;
+            if (op == OP_IF || op == OP_LOOP || op == OP_SWITCH) depth++;
+            if (op == OP_ENDIF || op == OP_ENDLOOP || op == OP_ENDSWITCH) depth--;
+            if (!read_operands(t + at, length, a, &n, &head)) return 1;
+            if (memchr(k_no_result, (int)op, sizeof k_no_result) && op < 256) results = 0;
+            if (op == OP_SINCOS || op == OP_UDIV || op == OP_IMUL || op == OP_UMUL || op == OP_SWAPC) results = 2;
+            for (i = 0; i < n; i++) {
+                screen |= is_screen(s, &a[i]);
+                if (a[i].type == IS_CONSTANT && a[i].index[0] == s->constants && (a[i].index[1] == 0 || !a[i].plain)) constant = 1;
+            }
+            if (constant && op != OP_MAD) return 1;
+            if (results == 1 && n) wanted = parts_read(t[at + a[0].at], 15);
+            if (op == OP_DP2) wanted = 3;
+            if (op == OP_DP3) wanted = 7;
+            if (op == OP_DP4 || op == OP_SAMPLE || op == OP_SAMPLE_L) wanted = 15;
+            for (i = results; i < n; i++) {
+                int read = (op == OP_SAMPLE || op == OP_SAMPLE_L) && i == 1;
+                if (a[i].type != IS_TEMP) continue;
+                if (a[i].index[0] >= sizeof place) return 1;
+                if (place[a[i].index[0]] & parts_read(t[at + a[i].at], read ? 3 : wanted) && !(read && screen)) return 1;
+            }
+            for (i = 0; i < results && i < n; i++) {
+                UINT parts = parts_read(t[at + a[i].at], 15);
+                if (a[i].type != IS_TEMP) { if (constant) return 1; continue; }
+                if (a[i].index[0] >= sizeof place) return 1;
+                if (constant) place[a[i].index[0]] |= (unsigned char)parts;
+                else if (depth <= 0) place[a[i].index[0]] &= (unsigned char)~parts;
+            }
+        }
+    }
+    return 0;
+}
+
+int corner_shader_fits(const void* code, UINT size)
+{
+    const unsigned char* p = (const unsigned char*)code;
+    slots s;
+    UINT i, n;
+    if (!read_slots(p, size, &s)) return 0;
+    for (i = 0; i < parts_of(p, size); i++) {
+        const unsigned char* d = part_at(p, size, i, &n);
+        if (d && (!memcmp(d, "SHEX", 4) || !memcmp(d, "SHDR", 4))) return n >= 12 && n % 4 == 0 && is_wrong((const UINT*)(d + 8), n / 4, &s);
+    }
+    return 0;
+}
+
+// ---- the change ---------------------------------------------------------
+
 // One instruction, not a declaration. S and U are the numbers of the two new registers.
 static int change(const UINT* t, UINT length, const slots* s, const float small_[2], const float last[2], UINT S, UINT U, tokens* o)
 {
-    operand a[8];
-    UINT op = t[0] & 0x7FF, at = 1, n = 0, i, k, head, start;
+    operand a[OPERANDS];
+    UINT op = t[0] & 0x7FF, n, i, k, head, start;
     int reads = 0;
-    for (i = 0; t[i] >> 31; i++) if (++at >= length) return 0;   // SM5 says more about the texture
-    head = at;
-    while (at < length) {
-        if (n == 8 || !read_operand(t, at, length, &a[n], 0)) return 0;
-        at += a[n++].length;
-    }
+    if (!read_operands(t, length, a, &n, &head)) return 0;
     for (i = 0; i < n; i++) {
-        if (a[i].type == IS_TEXTURE && (a[i].index[0] == s->color || a[i].index[0] == s->depth)) reads = 1;
+        reads |= is_screen(s, &a[i]);
         if (a[i].type == IS_CONSTANT && a[i].index[0] == s->constants && !a[i].plain) return 0;
     }
     if (reads) {

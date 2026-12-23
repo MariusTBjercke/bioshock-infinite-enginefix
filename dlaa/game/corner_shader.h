@@ -1,8 +1,8 @@
-// The game's materials that read the scene picture, made to fit a scene in the corner of the texture.
+// The game's materials that use the place on the screen, made to fit a scene in the corner of the texture.
 #pragma once
 #include <d3d11.h>
 
-// Is it one of them? For every new pixel shader.
+// Is it one that is wrong in the corner? For every new pixel shader.
 int corner_shader_fits(const void* code, UINT size);
 // New bytecode, to be freed, for a scene of width x height in a texture of full_width x full_height. NULL when
 // something in the shader is not as expected.

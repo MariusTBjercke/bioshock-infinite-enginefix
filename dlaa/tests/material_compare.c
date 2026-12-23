@@ -1,11 +1,12 @@
-// Draws the game's own materials that read the scene, in software, with made-up inputs: with a full-size scene, with
+// Draws the game's own materials that use the place on the screen, in software, with made-up inputs: with a full-size scene, with
 // the scene in the corner, and in the corner with the shader that corner_shader.c makes. The shaders come from
 // dlaa\tools\game_shaders.py. All three pictures should be the same; the corner without the change shows how large
 // the fault was. What is outside the corner is filled with 1000, so a read past the edge shows.
 //
 //     dlaa\build-game.ps1 -Materials <folder with .dxbc files>
 //
-// Shaders that corner_shader.c does not take are listed: look at each, it must be right as it is.
+// Those that corner_shader.c does not take are drawn too: they have to be right in the corner as they are. Only a
+// shader that does not use the place at all is not drawn, and named.
 #include <initguid.h>
 #include "corner_shader.h"
 #include <d3dcompiler.h>
@@ -64,7 +65,8 @@ static ID3D11Buffer* constants(const float* v, UINT size)
     return b;
 }
 
-// Gives every input the place on the screen, in clip coordinates, a little different for each.
+// Gives every input a place on the screen, in clip coordinates, a little different for each. All stay inside the
+// picture, as a thing's own place always is.
 static ID3D11VertexShader* vertex_shader(ID3D11ShaderReflection* r)
 {
     static char text[16000];
@@ -91,7 +93,7 @@ static ID3D11VertexShader* vertex_shader(ID3D11ShaderReflection* r)
         reg = p.Register + 1;
     }
     sprintf_s(t, end - t, " float4 p : SV_Position; };\nO main(uint n : SV_VertexID) { O o; float2 at = float2(n == 1 ? 3 : -1, n == 2 ? -3 : 1);\n"
-              "float4 a = float4(at * 1.3, 0.3, 1.3);%s o.p = float4(at, 0, 1); return o; }", body);
+              "float4 a = float4(at * 0.85 * 1.3, 0.3, 1.3);%s o.p = float4(at, 0, 1); return o; }", body);
     if (FAILED(D3DCompile(text, strlen(text), NULL, NULL, NULL, "main", "vs_5_0", 0, 0, &code, &errors))) {
         printf("%s\n", errors ? (char*)ID3D10Blob_GetBufferPointer(errors) : "no vertex shader");
         return NULL;
@@ -125,6 +127,24 @@ static double difference(const float* a, const float* b)
         sum += fabs(a[i] - b[i]) / (0.05 + fabs(a[i]));
     }
     return sum / VALUES;
+}
+
+// Everything that materials read with the scene in the corner, as in corner_shader.c.
+static int is_screen(const char* name)
+{
+    static const char* const k_names[] = { "SceneColorTexture", "SceneDepthTexture", "SceneDepthTextureSmall", "DiffuseLightingTexture", "SpecularLightingTexture",
+                                           "MaterialBufferTexture", "LightAttenuationTexture", "LightAttenuationTextureL" };
+    int i;
+    for (i = 0; i < (int)(sizeof k_names / sizeof *k_names); i++) if (!strcmp(name, k_names[i])) return 1;
+    return 0;
+}
+
+static int uses_place(ID3D11ShaderReflection* r)
+{
+    ID3D11ShaderReflectionConstantBuffer* b = r->lpVtbl->GetConstantBufferByName(r, "PSOffsetConstants");
+    ID3D11ShaderReflectionVariable* v = b->lpVtbl->GetVariableByName(b, "ScreenPositionScaleBias");
+    D3D11_SHADER_VARIABLE_DESC d;
+    return SUCCEEDED(v->lpVtbl->GetDesc(v, &d)) && d.uFlags & D3D_SVF_USED;
 }
 
 static int is_flat(const float* a)
@@ -190,6 +210,7 @@ int main(int argc, char** argv)
         D3D11_SHADER_DESC d;
         UINT size, new_size = 0, k;
         void* changed;
+        int taken;
         double was, is;
         FILE* file;
         sprintf_s(path, sizeof path, "%s\\%s", argv[1], f.cFileName);
@@ -197,13 +218,16 @@ int main(int argc, char** argv)
         size = (UINT)fread(code, 1, sizeof code, file);
         fclose(file);
         seen++;
-        changed = corner_shader_fits(code, size) ? corner_shader_code(code, size, SMALL_W, SMALL_H, FULL_W, FULL_H, &new_size) : NULL;
-        if (!changed) { printf("left alone  %s\n", f.cFileName); left++; continue; }
         must(D3DReflect(code, size, &IID_ID3D11ShaderReflection, (void**)&r), "reflection");
+        if (!uses_place(r)) { printf("not drawn   %s\n", f.cFileName); r->lpVtbl->Release(r); continue; }
+        taken = corner_shader_fits(code, size);
+        changed = taken ? corner_shader_code(code, size, SMALL_W, SMALL_H, FULL_W, FULL_H, &new_size) : NULL;
+        if (taken && !changed) { printf("NOT MADE    %s\n", f.cFileName); wrong++; continue; }
+        left += !taken;
         r->lpVtbl->GetDesc(r, &d);
         must(ID3D11Device_CreatePixelShader(g_dev, code, size, NULL, &game), f.cFileName);
         vs = vertex_shader(r);
-        if (!vs || FAILED(ID3D11Device_CreatePixelShader(g_dev, changed, new_size, NULL, &ours))) { printf("REFUSED     %s\n", f.cFileName); wrong++; continue; }
+        if (!vs || (taken && FAILED(ID3D11Device_CreatePixelShader(g_dev, changed, new_size, NULL, &ours)))) { printf("REFUSED     %s\n", f.cFileName); wrong++; continue; }
         ID3D11DeviceContext_VSSetShader(g_ctx, vs, NULL, 0);
         for (i = 0; i < 3; i++) {
             for (k = 0; k < d.BoundResources; k++) {
@@ -211,20 +235,20 @@ int main(int argc, char** argv)
                 ID3D11ShaderResourceView* v;
                 r->lpVtbl->GetResourceBindingDesc(r, k, &b);
                 if (b.Type != D3D_SIT_TEXTURE) continue;
-                v = !strcmp(b.Name, "SceneColorTexture") ? scene[i > 0] : !strcmp(b.Name, "SceneDepthTexture") ? depth[i > 0] :
+                v = !strncmp(b.Name, "SceneDepthTexture", 17) ? depth[i > 0] : is_screen(b.Name) ? scene[i > 0] :
                     b.Dimension == D3D_SRV_DIMENSION_TEXTURECUBE ? cube : b.Dimension == D3D_SRV_DIMENSION_TEXTURE2DARRAY ? layers : flat;
                 ID3D11DeviceContext_PSSetShaderResources(g_ctx, b.BindPoint, 1, &v);
             }
             all[2] = place[i > 0];
             ID3D11DeviceContext_PSSetConstantBuffers(g_ctx, 0, 14, all);
-            draw(i == 2 ? ours : game, g_picture[i]);
+            draw(i == 2 && taken ? ours : game, g_picture[i]);
         }
         was = difference(g_picture[0], g_picture[1]);
         is = difference(g_picture[0], g_picture[2]);
         before += was > LIMIT; wrong += is > LIMIT; flats += is_flat(g_picture[0]);
         if (is > worst) worst = is;
-        if (is > LIMIT) printf("DIFFERS     %s: %.4f, without the change %.4f\n", f.cFileName, is, was);
-        ID3D11PixelShader_Release(game); ID3D11PixelShader_Release(ours); ID3D11VertexShader_Release(vs);
+        if (is > LIMIT) printf("%s %s: %.4f, without the change %.4f\n", taken ? "DIFFERS    " : "LEFT, WRONG", f.cFileName, is, was);
+        ID3D11PixelShader_Release(game); if (ours) ID3D11PixelShader_Release(ours); ID3D11VertexShader_Release(vs);
         r->lpVtbl->Release(r);
         free(changed);
     } while (FindNextFileA(find, &f));

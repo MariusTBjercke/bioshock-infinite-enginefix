@@ -101,6 +101,8 @@ static void read_dlaa(void)
     g_cfg.shafts_shader = ini_hash("dlaa", "light_shafts_shader", "4ab9826300c38429");
     g_cfg.distortion_shader = ini_hash("dlaa", "distortion_shader", "318c5000c6939479");
     g_cfg.rays_shader = ini_hash("dlaa", "light_shafts_vertex_shader", "7a03fde08a95596b");
+    g_cfg.shafts_shader2 = ini_hash("dlaa", "light_shafts_shader_2", "4166f71cb97bbdc7");
+    g_cfg.shadows = GetPrivateProfileIntA("dlaa", "shadows", 1, g_ini);
     g_cfg.materials = GetPrivateProfileIntA("dlaa", "materials", 1, g_ini);
     looks = g_cfg.small_scene || g_cfg.show_motion || g_cfg.fixed_jitter[0] != 0 || g_cfg.fixed_jitter[1] != 0;
     g_cfg.camera = !bypass || looks;

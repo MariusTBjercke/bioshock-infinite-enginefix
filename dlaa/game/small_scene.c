@@ -17,7 +17,7 @@
 
 #define DROP(p) do { if (p) IUnknown_Release((IUnknown*)(p)); (p) = NULL; } while (0)
 
-#define MOST_MATERIALS 256             // the whole game has about 200
+#define MOST_MATERIALS 2048            // the whole game with its add-ons has about 1100
 
 typedef struct { float scale[2], shift[2]; int size[2]; float sharpness, unused; } corner;
 typedef struct { ID3D11Texture2D* t; ID3D11RenderTargetView* v; D3D11_TEXTURE2D_DESC d; } target;
@@ -73,6 +73,7 @@ static void drop_materials(void)
 
 static ID3D11PixelShader* make_material(int record, UINT width, UINT height)
 {
+    static int told;
     ID3D11PixelShader* made = NULL;
     shader_record s;
     void *code = NULL, *changed = NULL;
@@ -81,7 +82,7 @@ static ID3D11PixelShader* make_material(int record, UINT width, UINT height)
     code = malloc(s.size);
     if (code && shaders_read(record, code)) changed = corner_shader_code(code, s.size, width, height, g.width, g.height, &size);
     if (changed && FAILED(ID3D11Device_CreatePixelShader(g.device, changed, size, NULL, &made))) made = NULL;
-    logf_("small scene: material %016llx %s", s.hash, made ? "fits the small scene now" : "is left as it is, its shader is not as expected");
+    if (!made || told++ < 40) logf_("small scene: material %016llx %s", s.hash, made ? "fits the small scene now" : "is left as it is, its shader is not as expected");
     free(changed);
     free(code);
     return made;

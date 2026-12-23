@@ -236,6 +236,14 @@ static void game_build(void)
     memcpy(game_at(0x643894), "\x51\xFF\x76\x34\x8B\x3A\x6A\0", 8);
     memcpy(game_at(0x64727C), "\x8B\x95\xC8\0\0\0\x8B\x08", 8);
     // Read-only, like the game's.
+    // The four instructions that read ShadowTexelsPerPixel.
+    for (i = 0; i < 4; i++) {
+        static const UINT k_at[] = { 0x59FB12, 0x5A0654, 0x5A1122, 0x5ACE32 };
+        const void* setting = game_at(0x131921C);
+        memcpy(game_at(k_at[i]), i == 3 ? "\xF3\x0F\x10\x0D" : "\xF3\x0F\x59\x0D", 4);
+        memcpy(game_at(k_at[i]) + 4, &setting, 4);
+    }
+    *(float*)game_at(0x131921C) = 1.25f;
     VirtualProtect(game_at(TABLE_RVA), 0x340, PAGE_READONLY, &old);
     g_renderer.table = game_slot_at(0);
 }
@@ -259,6 +267,16 @@ static void* make_shader(UINT offset, const void* code, SIZE_T size)
     b.data = code; b.size = b.capacity = (int)size;
     GAME(make_shader_t, offset)(&g_renderer, NULL, &out, &b);
     return out;
+}
+
+// What the game's shadow code gets for ShadowTexelsPerPixel: the four have to agree.
+static float shadow_texels(void)
+{
+    static const UINT k_at[] = { 0x59FB12, 0x5A0654, 0x5A1122, 0x5ACE32 };
+    const float* from[4];
+    int i;
+    for (i = 0; i < 4; i++) memcpy((void*)&from[i], game_at(k_at[i]) + 4, 4);
+    return from[0] == from[1] && from[0] == from[2] && from[0] == from[3] ? *from[0] : -1;
 }
 
 static ID3D11InputLayout* make_layout(const D3D11_INPUT_ELEMENT_DESC* e, UINT n, void* vs)

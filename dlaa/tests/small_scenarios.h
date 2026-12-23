@@ -530,6 +530,10 @@ static int small_plain(void)
     small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
     printf("        the material moves the small picture by %.4f and %.4f of its size\n", sm.moved[0], sm.moved[1]);
     check("a material that reads the scene, in a small scene: as far as at full size", sm.bend_ours && log_has("fits the small scene now") && !log_has("left as it is") && fabs(sm.moved[0] - 0.032) < 0.002 && fabs(sm.moved[1] - 0.016) < 0.002);
+    check("shadow maps: 1.5 times as many texels a pixel, and the setting itself is untouched", fabs(shadow_texels() - 1.875f) < 1e-5 && *(float*)game_at(0x131921C) == 1.25f);
+    *(float*)game_at(0x131921C) = 2;
+    small_run(&s, e, 2, SMALL_W, SMALL_H, hud);
+    check("shadow maps: another setting of the player's is followed", fabs(shadow_texels() - 3) < 1e-5);
     sm.bend = 3;
     small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
     check("a shader that names the constant but does not use it, as for the light shafts, is left alone", !sm.bend_ours && fabs(sm.moved[0]) < 0.002 && fabs(sm.moved[1]) < 0.002);
@@ -538,6 +542,12 @@ static int small_plain(void)
     sm.bend = sm.ray = 0;
     check("the same while the game's draws are predicated", all_whole());
     DROP(rt.predicate);
+
+    rt_switch(0);
+    for (i = 0; i < 6; i++) small_frame(&s, next_shot(e));
+    check("shadow maps: switched off, the game's own value", shadow_texels() == 2);
+    rt_switch(1);
+    for (i = 0; i < 4; i++) small_frame(&s, next_shot(e));
 
     // Switched off with two small views on their way, both ways.
     for (i = 0; i <= 2; i += 2) {

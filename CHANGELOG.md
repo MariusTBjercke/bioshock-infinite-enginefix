@@ -4,9 +4,10 @@
 
 **DLSS**
 
-- Quality, Balanced and Performance: distortion (the lens of the sniper rifle, heat haze, glass and some 140 materials of the
-  game) is no longer stronger than at full size. DLAA was right already.
+- Quality, Balanced and Performance: distortion (the lens of the sniper rifle, heat haze, glass) is no longer stronger than at
+  full size, and patterns and reflections that are placed by the screen have the right size. DLAA was right already.
 - Quality, Balanced and Performance: light shafts are no longer missing.
+- Quality, Balanced and Performance: shadows of characters and things are as sharp, and reach as far, as at full size.
 - A few short hiccups in a long session no longer switch it off for good. If it gives up, a text on screen says why.
 - The menu no longer reacts to an arrow key that was pressed before it was opened.
 

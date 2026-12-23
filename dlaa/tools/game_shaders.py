@@ -3,9 +3,9 @@
 
     python dlaa/tools/game_shaders.py "<game>" <new folder> [--name SceneColorTexture ...] [--sm4]
 
-Looks in both places: the level packages, and the global shader cache with post processing and light
+Looks in both places: the level packages (the add-ons too), and the global shader cache with post processing and light
 shafts. Writes <hash>.dxbc and <hash>.txt (Direct3D's disassembly, Windows only) and list.txt with
-where each is from. The hash is the one in the plugin's log and in frame traces. Takes one to two minutes.
+where each is from. The hash is the one in the plugin's log and in frame traces. Takes one to three minutes.
 """
 import argparse
 import collections
@@ -170,13 +170,15 @@ def main():
     p.add_argument("out")
     p.add_argument("--name", action="append", help="default: SceneColorTexture")
     p.add_argument("--sm4", action="store_true", help="also the versions for older cards")
+    p.add_argument("--no-text", action="store_true", help="without the disassembly, faster for thousands of shaders")
     p.add_argument("--processes", type=int, default=max(1, min(10, (os.cpu_count() or 2) // 2)))
     a = p.parse_args()
     names = [n.encode() for n in a.name or ["SceneColorTexture"]]
     model = {(0, 5), (0, 4)} if a.sm4 else {(0, 5)}
-    cooked = glob.escape(os.path.join(a.game, "XGame"))
-    files = glob.glob(os.path.join(cooked, "CookedPCConsole*", "*.xxx"))
-    files += glob.glob(os.path.join(cooked, "CookedPCConsole*", "GlobalShaderCache-PC-D3D-SM*.bin"))
+    files = []
+    for part in ("XGame", os.path.join("DLC", "*")):
+        cooked = os.path.join(glob.escape(a.game), part, "CookedPCConsole*")
+        files += glob.glob(os.path.join(cooked, "*.xxx")) + glob.glob(os.path.join(cooked, "GlobalShaderCache-PC-D3D-SM*.bin"))
     if not files:
         sys.exit("no packages found; give the folder that has XGame in it")
     os.makedirs(a.out, exist_ok=False)
@@ -195,7 +197,7 @@ def main():
             name = os.path.join(a.out, f"{fnv(code):016x}")
             with open(name + ".dxbc", "wb") as f:
                 f.write(code)
-            if os.name == "nt":
+            if os.name == "nt" and not a.no_text:
                 with open(name + ".txt", "w", encoding="utf-8") as f:
                     f.write(disassemble(code))
             print(os.path.basename(name), len(places[key]), *sorted(places[key])[:8], file=listing)
