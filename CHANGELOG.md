@@ -2,6 +2,11 @@
 
 ## Not released yet
 
+**DLSS**
+
+- Quality, Balanced and Performance: distortion (the lens of the sniper rifle, heat haze, water) is no longer stronger
+  than at full size. DLAA was right already.
+
 **Engine Fix**
 
 - Quick save: when a save or load is refused, a short text on screen says so. Before, there was only a sound.

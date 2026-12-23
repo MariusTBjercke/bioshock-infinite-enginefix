@@ -26,6 +26,22 @@ float4 closest(float4 at : SV_Position) : SV_Target
     return From.Load(int3(place(at), 0));
 }
 
+// The game's own shader for heat haze, water and the lens of the sniper rifle (318c5000c6939479), which moves the
+// scene by up to a quarter of the TEXTURE. With the scene in a corner that is too far; here it is a quarter of the
+// scene. The rest is the same: a place outside the scene is not moved.
+cbuffer Distortion : register(b0) { float4 SceneColorRect; };
+Texture2D<float4> Moves : register(t0);
+Texture2D<float4> Scene : register(t1);
+SamplerState SceneSampler : register(s0);
+SamplerState MovesSampler : register(s1);
+float4 distort(float2 at : TEXCOORD0) : SV_Target
+{
+    float4 m = Moves.Sample(MovesSampler, at);
+    float2 to = at + (m.xy - m.zw) * float2(0.25, -0.25) * (SceneColorRect.zw - SceneColorRect.xy);
+    if (any(to < SceneColorRect.xy) || any(to > SceneColorRect.zw)) to = at;
+    return float4(Scene.Sample(SceneSampler, to).rgb, 0);
+}
+
 // The picture is still linear light without an upper end. In this form it lies between 0 and 1.
 float3 bounded(int2 at)
 {

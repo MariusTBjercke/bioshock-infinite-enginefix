@@ -9,6 +9,7 @@
 #include "small_scene_blend.h"
 #include "small_scene_closest.h"
 #include "small_scene_sharpen.h"
+#include "small_scene_distort.h"
 
 #define DROP(p) do { if (p) IUnknown_Release((IUnknown*)(p)); (p) = NULL; } while (0)
 
@@ -19,7 +20,7 @@ static struct {
     ID3D11Device* device;
     UINT width, height;
     motion_pass pass;                  // its corner, blend, depth and raster states fit here too
-    ID3D11PixelShader *blend, *closest, *sharpen;
+    ID3D11PixelShader *blend, *closest, *sharpen, *distort;
     float sharpness;                   // for the draw with "sharpen"
     ID3D11Buffer* constants;
     target color, depth, shafts, corner;   // corner: the depth as the game drew it
@@ -42,12 +43,13 @@ static int make_target(target* t, UINT width, UINT height, DXGI_FORMAT format)
 }
 
 int small_scene_is_open(void) { return g.device != NULL; }
+ID3D11PixelShader* small_scene_distortion(void) { return g.distort; }
 
 void small_scene_close(void)
 {
     DROP(g.color.v); DROP(g.color.t); DROP(g.depth.v); DROP(g.depth.t); DROP(g.shafts.v); DROP(g.shafts.t);
     DROP(g.corner.v); DROP(g.corner.t); DROP(g.small_depth);
-    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.constants);
+    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.distort); DROP(g.constants);
     motion_close(&g.pass);
     DROP(g.device);
     memset(&g, 0, sizeof g);
@@ -66,6 +68,7 @@ int small_scene_open(ID3D11Device* device, UINT width, UINT height)
         SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_blend, sizeof k_small_scene_blend, NULL, &g.blend)) &&
         SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_closest, sizeof k_small_scene_closest, NULL, &g.closest)) &&
         SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_sharpen, sizeof k_small_scene_sharpen, NULL, &g.sharpen)) &&
+        SUCCEEDED(ID3D11Device_CreatePixelShader(device, k_small_scene_distort, sizeof k_small_scene_distort, NULL, &g.distort)) &&
         SUCCEEDED(ID3D11Device_CreateBuffer(device, &b, NULL, &g.constants)) &&
         make_target(&g.color, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT) &&
         make_target(&g.depth, width, height, DXGI_FORMAT_R32_FLOAT)) return 1;

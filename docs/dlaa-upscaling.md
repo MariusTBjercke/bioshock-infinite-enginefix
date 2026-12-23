@@ -106,6 +106,13 @@ depth there it saw everything 1.5 times too large and lit a faint ghost of it: t
 sides of an archway. No draw of the game reads the depth after tone mapping in any of the traces, so the corner is kept before
 the stretch and copied back at the tone mapping draw (`small_scene_depth_back`).
 
+**Distortion needs its own shader** (found 2026-12-23: the sniper rifle's lens bulged more in Quality than in DLAA). The
+game's last step, pixel shader `318c5000c6939479`, moves the scene by `(rg - ba) * 0.25` of the whole texture. With the
+scene in a corner that is full / small times too far, 1.5 in Quality. `SceneColorRect` (0, 0, 0.667, 0.667 in Quality) only
+limits where it reads. While the scene is small the plugin binds `distort` in `small_scene.hlsl` instead, the same with the
+size of that rectangle in it. What is left: the shaders that collect the distortion test the depth at a place that is
+still too far away by the same factor, which can only show at the edge of something in front.
+
 ## 3. Choices
 
 | | (a) `ScreenPercentage` 66.67, rectangle restored at the insert point | (b) DLSS after tone mapping, instead of `0x4B6A90` | **(c) Only the renderer's view** |

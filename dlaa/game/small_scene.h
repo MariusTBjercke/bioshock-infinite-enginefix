@@ -17,5 +17,7 @@ int small_scene_sharpen(const scene_inputs* in, float sharpness);
 // Advanced Configurator's SSGI, which knows the small rectangle and wants the depth in the corner, as the game
 // drew it. With the whole one it lights a ghost of everything, too large by full / small.
 void small_scene_depth_back(ID3D11DeviceContext* c);
+// The game's shader that applies distortion, for a scene in the corner. NULL when nothing is open.
+ID3D11PixelShader* small_scene_distortion(void);
 // The stretch for the light shafts, which are a quarter as large and in slot 4 when tone mapping draws.
 void small_scene_shafts(ID3D11DeviceContext* c, UINT width, UINT height, UINT full_width, UINT full_height);

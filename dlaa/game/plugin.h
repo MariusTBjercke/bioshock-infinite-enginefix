@@ -33,6 +33,7 @@ typedef struct {
     int mode;            // [dlaa] mode: 0 DLAA, 1 Quality, 2 Balanced, 3 Performance
     float texture_bias;  // [dlaa] texture_bias, on top of the usual one when the scene is small
     uint64_t shafts_shader;   // [dlaa] light_shafts_shader: tone mapping, which reads the light shafts
+    uint64_t distortion_shader;   // [dlaa] distortion_shader: applies distortion to the scene
     int preset;          // 11 is K, 0 the one NVIDIA recommends for the mode
     float exposure;      // [dlaa] exposure, given to DLSS; below 1 small lamps keep more light
     int exposure_key;    // [dlaa] exposure_key

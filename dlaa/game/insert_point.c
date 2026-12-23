@@ -184,9 +184,14 @@ static void before_draw(renderer* r, const char* draw)
 static void __fastcall set_state(renderer* r, void* edx, char* state)
 {
     void* shader = NULL;
+    int distortion = 0;
     if (state && (!g_done || g_shafts) && roundtrip_wanted()) {
         shader = *(void**)(state - 8 + 0x3C);
-        if (shader && shaders_hash(shader) != (g_done ? g_cfg.shafts_shader : g_cfg.rt_shader)) shader = NULL;
+        if (shader) {
+            uint64_t hash = shaders_hash(shader);
+            distortion = !g_done && hash == g_cfg.distortion_shader;
+            if (hash != (g_done ? g_cfg.shafts_shader : g_cfg.rt_shader)) shader = NULL;
+        }
     }
     g_next = shader;
     // The vertex shader is at + 0x38.
@@ -196,6 +201,13 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
         if (g_cfg.things) things_shader(vertex);
     }
     o_set_state(r, edx, state);
+    // The game has bound its shaders now, and it binds them again with every state.
+    if (distortion) {
+        ID3D11PixelShader* ours = small_scene_distortion();
+        UINT size[2];
+        float jitter[2];
+        if (ours && r->context && camera_small(&size[0], &size[1], jitter)) ID3D11DeviceContext_PSSetShader(r->context, ours, NULL, 0);
+    }
 }
 
 // Index buffer, type (0: triangles), base vertex, lowest index, vertices, start, number of triangles, ...
