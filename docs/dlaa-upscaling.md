@@ -65,8 +65,8 @@ is 0 in Direct3D 11.
 - **Projection and all matrices stay the same**: they do not hold the rectangle, and the shape is still 16:9
   (**confirmed**).
 - **Jitter** in clip space becomes `2*dx/2560` and `2*dy/1440`.
-- `+0x3C` also goes into a size on screen at `0x4A189A`; the smaller number is right there.
-- Level of detail and texture streaming use the game thread's view (**likely**), which stays full size.
+- Texture streaming uses the game thread's view, which stays full size (**confirmed**; `0x4A189A` is streaming for scene
+  captures). Meshes go by distance. Characters and shadow maps go by pixels, see section 2.
 
 ## 2. Passes after the insert point
 
