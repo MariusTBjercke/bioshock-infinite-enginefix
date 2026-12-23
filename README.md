@@ -4,7 +4,7 @@ Runtime fixes for **BioShock Infinite: Legacy Edition** on PC: a small plugin th
 problems in memory while the game runs. The game's files are never modified, and your
 saves only if you turn on quick save.
 
-**Status: 0.1.2 is the newest release.** Two downloads on
+**Status: 0.1.3 is the newest release.** Two downloads on
 [Releases](https://github.com/MariusTBjercke/bioshock-infinite-enginefix/releases): the **Engine Fix**, and
 **DLSS**, an optional plugin of its own that is off until you switch it on. Each works without the other.
 
@@ -34,7 +34,7 @@ and shares the picture with the game on the graphics card.
   NVIDIA's GitHub page and checks it.
 - Turn off other anti-aliasing (the game's own, SMAA). Works with Infinite Advanced Configurator and without it.
   For version 0.1.38 of that mod there is a small compatibility patch, in memory only, for its ambient occlusion (VBAO).
-- Leaves and water may smear a little when they move, and the TV static of Elizabeth's tears looks smoother than it should.
+- Leaves and water may smear a little when they move.
 
 How it works, and all the settings: [dlaa/README.md](dlaa/README.md).
 

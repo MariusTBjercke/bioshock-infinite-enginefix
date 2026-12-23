@@ -57,7 +57,8 @@ So while the player aims, and for half a second after it, the game's value is re
 
 If that code is not as expected, the limit is multiplied also while aiming, and the log says so. The camera's own flag for a locked field of
 view is set while aiming too, but other mods that change the field of view may use it. While aiming, buildings far away can
-flicker as without the fix. Tested in the stand-in; not seen in the game yet.
+flicker as without the fix. Tested in the stand-in, and in the game by the owner on 2026-12-23 with
+the carbine and factor 2.
 
 ## Verified
 

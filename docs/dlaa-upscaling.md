@@ -175,7 +175,7 @@ it, and is added to the picture after DLSS and sharpening. In software: in DLAA 
 Quality 86 % of the contrast is left. It is off until a frame has come by the insert point, or the static would be lost. The texture
 is 66 MB on the card at 3840x2160, from the first tear on. Not covered: what is translucent, such as a tear that is not open yet
 and the beam (`place * 5` in another way), and fog or smoke in front of the thing does not weaken its static. `[dlaa] tears=0` turns it off.
-Not seen in the game yet.
+Seen in the game by the owner on 2026-12-23, in Quality; tears that are not open yet were not looked at on their own.
 
 **The game's own ambient occlusion**, for players without Advanced Configurator's VBAO. HDAO (compute shaders `f16641f4b22e2d04`
 and `51d074f41d0be508`, Very High and Ultra) works out where a pixel is in the view with `place * 2 - 1` for the whole target, so
@@ -201,7 +201,8 @@ picture of the full size, cells of 24 x 24 pixels averaged, 1920x1080 and 1280x7
   (`aoParams.w`; version 0.1.38, code at `0x5E7A0` to `0x5E7BC`, the 0.1 at `0x19A614`). In Quality that is 216 pixels of 1440 instead of 144. The limit
   counts for all that is nearer than about 600 units, so most of what one stands beside. The view's height instead of the texture's would be right.
   `configurator.c` makes the 0.1 smaller by small / full while the scene is small. Shown by reading the mod's shader and code and by a
-  stand-in for the mod; the picture itself has not been compared. Its contact shadows are drawn in the same step and were not looked at.
+  stand-in for the mod. The owner compared DLSS on and off in the game on 2026-12-23 and found no difference left, with VBAO and with the
+  game's own, which was SSAO there (by the log). HDAO has not been seen in the game. Its contact shadows are drawn in the same step and were not looked at.
 
 **Looked at and right** (review of 2026-12-23): level of detail and draw distance of static meshes, decals and particles go by
 distance, not pixels. Texture streaming uses the game thread's full-size view; `0x4A189A` is streaming for scene captures. Lights and

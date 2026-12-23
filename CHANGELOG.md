@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.1.3 (2026-12-23)
 
 **DLSS**
 
