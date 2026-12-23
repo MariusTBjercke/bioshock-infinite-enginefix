@@ -4,7 +4,7 @@
 
 **DLSS**
 
-- Quality, Balanced and Performance: distortion (the lens of the sniper rifle, heat haze, water) is no longer stronger
+- Quality, Balanced and Performance: distortion (the lens of the sniper rifle, heat haze) is no longer stronger
   than at full size. DLAA was right already.
 
 **Engine Fix**

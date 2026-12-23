@@ -16,9 +16,9 @@ static struct {
     ID3D11ShaderResourceView *cube, *flat;
     int depth_whole;                       // between the insert point and tone mapping
     int no_insert_point, other_function, no_depth, other_matrix;
-    game_state distort;                    // the game's shader that applies distortion
+    game_state distort, lens;              // the game's shaders that apply distortion and draw the rifle's lens
     ID3D11VertexShader* corner_vs;
-    int bend, bend_ours;                   // draw with it; the shader was not the game's
+    int bend, bend_ours;                   // draw with 1: distort, 2: lens; the shader was not the game's
     double moved[2];                       // how far the picture moved, 1 is its whole width or height
     double off;                  // worst difference in the colour, away from the edges
 } sm;
@@ -50,6 +50,7 @@ static const char k_distort[] =
     "SamplerState S : register(s0); SamplerState A : register(s1);\n"
     "float4 ps(float2 at : TEXCOORD0) : SV_Target { float4 m = AccumulatedDistortionTexture.Sample(A, at); float2 to = at + (m.xy - m.zw) * float2(0.25, -0.25);\n"
     "  if (any(to < SceneColorRect.xy) || any(to > SceneColorRect.zw)) to = at; return float4(SceneColorTexture.Sample(S, to).rgb, 0); }\n"
+    "float4 lens(float2 at : TEXCOORD0) : SV_Target { float4 m = AccumulatedDistortionTexture.Sample(A, at); return float4(SceneColorTexture.Sample(S, at + m.xy * 0.08).rgb, 0); }\n"
     "void vs(uint i : SV_VertexID, out float2 at : TEXCOORD0, out float4 p : SV_Position)\n"
     "{ float2 c = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0); at = c * SceneColorRect.zw; p = float4(c.x * 2 - 1, 1 - c.y * 2, 0, 1); }\n";
 
@@ -77,6 +78,7 @@ static void bend(scene* s, int w, int h)
     ID3D11PixelShader* ps;
     D3D11_MAPPED_SUBRESOURCE m;
     UINT n = 1;
+    game_state* use = sm.bend == 2 ? &sm.lens : &sm.distort;
     const unsigned short* c;
     rect[2] = (float)w / s->w; rect[3] = (float)h / s->h;
     b = buffer(s, 16, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, rect);
@@ -88,9 +90,9 @@ static void bend(scene* s, int w, int h)
     ID3D11DeviceContext_RSGetViewports(s->ctx, &n, old);
     ID3D11DeviceContext_PSGetConstantBuffers(s->ctx, 0, 1, &old_ps); ID3D11DeviceContext_VSGetConstantBuffers(s->ctx, 0, 1, &old_vs);
     ID3D11DeviceContext_PSGetShaderResources(s->ctx, 0, 2, old_view); ID3D11DeviceContext_PSGetSamplers(s->ctx, 0, 2, old_sampler);
-    GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&sm.distort + 8);
+    GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)use + 8);
     ID3D11DeviceContext_PSGetShader(s->ctx, &ps, NULL, NULL);
-    sm.bend_ours = ps != sm.distort.ps;
+    sm.bend_ours = ps != use->ps;
     DROP(ps);
     ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &target, NULL);
     ID3D11DeviceContext_RSSetViewports(s->ctx, 1, &all);
@@ -278,7 +280,7 @@ static unsigned long long hash_of(ID3DBlob* b)
 static void small_ini(int bypass, const char* dlaa)
 {
     char text[256];
-    sprintf_s(text, sizeof text, "light_shafts_shader=%016llx\ndistortion_shader=%016llx\n%s", hash_of(compile("psTone", "ps_5_0")), hash_of(distort_code("ps", "ps_5_0")), dlaa);
+    sprintf_s(text, sizeof text, "light_shafts_shader=%016llx\ndistortion_shader=%016llx\nlens_shader=%016llx\n%s", hash_of(compile("psTone", "ps_5_0")), hash_of(distort_code("ps", "ps_5_0")), hash_of(distort_code("lens", "ps_5_0")), dlaa);
     cam_ini(bypass, text);
 }
 
@@ -350,11 +352,13 @@ static void small_open(scene* s, UINT w, UINT h)
     sm.tone.vs = s->vsQuad;
     sm.tone.ps = s->psTone;
     {
-        ID3DBlob *v = distort_code("vs", "vs_5_0"), *p = distort_code("ps", "ps_5_0");
+        ID3DBlob *v = distort_code("vs", "vs_5_0"), *p = distort_code("ps", "ps_5_0"), *l = distort_code("lens", "ps_5_0");
         sm.corner_vs = *(ID3D11VertexShader**)make_shader(0x24, CODE(v));
         sm.distort.vs = sm.corner_vs;
         sm.distort.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(p)) - 4);
-        ID3D10Blob_Release(v); ID3D10Blob_Release(p);
+        sm.lens.vs = sm.corner_vs;
+        sm.lens.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(l)) - 4);
+        ID3D10Blob_Release(v); ID3D10Blob_Release(p); ID3D10Blob_Release(l);
     }
     rt.camera = small_draw;
     rt.seen = small_seen;
@@ -366,7 +370,7 @@ static void small_close(scene* s)
     int i;
     rt_switch(2);
     for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
-    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps);
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps);
     cam_close(s);
 }
 
@@ -411,7 +415,10 @@ static int small_plain(void)
     check("distortion at full size: the game's shader moves the picture by 0.1 and -0.05", !sm.bend_ours && fabs(sm.moved[0] - 0.1) < 0.002 && fabs(sm.moved[1] + 0.05) < 0.002);
     a = next_shot(e);
     check("the first views are whole", view_is_whole(a));
+    sm.bend = 2;
     hud = small_frame(&s, a);
+    check("the rifle's lens at full size: the game's shader moves the picture by 0.032 and 0.016", !sm.bend_ours && fabs(sm.moved[0] - 0.032) < 0.002 && fabs(sm.moved[1] - 0.016) < 0.002);
+    sm.bend = 1;
     check("a view after a frame that reached the insert point is small", is_small(next_shot(e), SMALL_W, SMALL_H) && log_has("small scene: 512x288 for 768x432"));
     sm.whole = sm.broken = 0;
     n = small_run(&s, e, 40, SMALL_W, SMALL_H, hud);
@@ -428,6 +435,10 @@ static int small_plain(void)
     small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
     printf("        distortion moves the small picture by %.4f and %.4f of its size\n", sm.moved[0], sm.moved[1]);
     check("distortion in a small scene: as far as at full size", sm.bend_ours && fabs(sm.moved[0] - 0.1) < 0.002 && fabs(sm.moved[1] + 0.05) < 0.002);
+    sm.bend = 2;
+    small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
+    printf("        the lens moves the small picture by %.4f and %.4f of its size\n", sm.moved[0], sm.moved[1]);
+    check("the rifle's lens in a small scene: as far as at full size", sm.bend_ours && fabs(sm.moved[0] - 0.032) < 0.002 && fabs(sm.moved[1] - 0.016) < 0.002);
     sm.bend = 0;
     check("the same while the game's draws are predicated", all_whole());
     DROP(rt.predicate);

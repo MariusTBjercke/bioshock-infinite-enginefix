@@ -10,6 +10,7 @@
 #include "small_scene_closest.h"
 #include "small_scene_sharpen.h"
 #include "small_scene_distort.h"
+#include "shader_scale.h"
 
 #define DROP(p) do { if (p) IUnknown_Release((IUnknown*)(p)); (p) = NULL; } while (0)
 
@@ -20,7 +21,8 @@ static struct {
     ID3D11Device* device;
     UINT width, height;
     motion_pass pass;                  // its corner, blend, depth and raster states fit here too
-    ID3D11PixelShader *blend, *closest, *sharpen, *distort;
+    ID3D11PixelShader *blend, *closest, *sharpen, *distort, *lens;
+    UINT lens_size[2];                 // the scene that "lens" was made for, also when that failed
     float sharpness;                   // for the draw with "sharpen"
     ID3D11Buffer* constants;
     target color, depth, shafts, corner;   // corner: the depth as the game drew it
@@ -45,11 +47,23 @@ static int make_target(target* t, UINT width, UINT height, DXGI_FORMAT format)
 int small_scene_is_open(void) { return g.device != NULL; }
 ID3D11PixelShader* small_scene_distortion(void) { return g.distort; }
 
+ID3D11PixelShader* small_scene_lens(void* game_shader, UINT width, UINT height)
+{
+    if (!g.device) return NULL;
+    if (g.lens_size[0] != width || g.lens_size[1] != height) {
+        DROP(g.lens);
+        g.lens_size[0] = width; g.lens_size[1] = height;
+        g.lens = shader_scaled(g.device, game_shader, 0.08f, (float)width / g.width, (float)height / g.height);
+        logf_("small scene: the sniper rifle's lens %s", g.lens ? "is corrected" : "stays too strong, its shader is not as expected");
+    }
+    return g.lens;
+}
+
 void small_scene_close(void)
 {
     DROP(g.color.v); DROP(g.color.t); DROP(g.depth.v); DROP(g.depth.t); DROP(g.shafts.v); DROP(g.shafts.t);
     DROP(g.corner.v); DROP(g.corner.t); DROP(g.small_depth);
-    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.distort); DROP(g.constants);
+    DROP(g.blend); DROP(g.closest); DROP(g.sharpen); DROP(g.distort); DROP(g.lens); DROP(g.constants);
     motion_close(&g.pass);
     DROP(g.device);
     memset(&g, 0, sizeof g);

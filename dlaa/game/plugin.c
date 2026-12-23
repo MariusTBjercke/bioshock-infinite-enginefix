@@ -100,6 +100,7 @@ static void read_dlaa(void)
     g_cfg.small_scene = ini_int("dlaa", "small_scene", 0, 0, 1);
     g_cfg.shafts_shader = ini_hash("dlaa", "light_shafts_shader", "4ab9826300c38429");
     g_cfg.distortion_shader = ini_hash("dlaa", "distortion_shader", "318c5000c6939479");
+    g_cfg.lens_shader = ini_hash("dlaa", "lens_shader", "a2a2c028b64e6537");
     looks = g_cfg.small_scene || g_cfg.show_motion || g_cfg.fixed_jitter[0] != 0 || g_cfg.fixed_jitter[1] != 0;
     g_cfg.camera = !bypass || looks;
     g_cfg.runtime = !bypass && !looks && !copy;

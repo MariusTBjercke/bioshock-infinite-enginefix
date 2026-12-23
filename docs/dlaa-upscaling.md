@@ -106,12 +106,21 @@ depth there it saw everything 1.5 times too large and lit a faint ghost of it: t
 sides of an archway. No draw of the game reads the depth after tone mapping in any of the traces, so the corner is kept before
 the stretch and copied back at the tone mapping draw (`small_scene_depth_back`).
 
-**Distortion needs its own shader** (found 2026-12-23: the sniper rifle's lens bulged more in Quality than in DLAA). The
+**Distortion needs its own shader** (found 2026-12-23 while looking for the fault of the sniper rifle's lens, below). The
 game's last step, pixel shader `318c5000c6939479`, moves the scene by `(rg - ba) * 0.25` of the whole texture. With the
 scene in a corner that is full / small times too far, 1.5 in Quality. `SceneColorRect` (0, 0, 0.667, 0.667 in Quality) only
 limits where it reads. While the scene is small the plugin binds `distort` in `small_scene.hlsl` instead, the same with the
 size of that rectangle in it. What is left: the shaders that collect the distortion test the depth at a place that is
 still too far away by the same factor, which can only show at the edge of something in front.
+
+**So does the sniper rifle's lens.** It bulged more in Quality than in DLAA, also with the shader above. It is a quad in front
+of the camera with a material of its own (pixel shader `a2a2c028b64e6537`, seen in two traces while aiming), which reads
+the scene at `normal * 0.08` of the whole texture beside its place. `shader_scale.c` makes a copy of the game's bytecode with
+the 0.08 times small / full, signs it again and binds it while the scene is small. If the checksum of the original or
+the number of places is not as expected, the game's own shader stays and the log says so.
+
+Any other material that moves the scene by itself has the same fault. In the traces there is one more,
+`692e9b50999298b5` (a quad over the whole view); it is left alone, since its distances also come from its constants.
 
 ## 3. Choices
 

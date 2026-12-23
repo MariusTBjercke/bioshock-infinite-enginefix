@@ -184,12 +184,14 @@ static void before_draw(renderer* r, const char* draw)
 static void __fastcall set_state(renderer* r, void* edx, char* state)
 {
     void* shader = NULL;
+    void* lens = NULL;
     int distortion = 0;
     if (state && (!g_done || g_shafts) && roundtrip_wanted()) {
         shader = *(void**)(state - 8 + 0x3C);
         if (shader) {
             uint64_t hash = shaders_hash(shader);
             distortion = !g_done && hash == g_cfg.distortion_shader;
+            if (!g_done && hash == g_cfg.lens_shader) lens = shader;
             if (hash != (g_done ? g_cfg.shafts_shader : g_cfg.rt_shader)) shader = NULL;
         }
     }
@@ -202,11 +204,14 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
     }
     o_set_state(r, edx, state);
     // The game has bound its shaders now, and it binds them again with every state.
-    if (distortion) {
-        ID3D11PixelShader* ours = small_scene_distortion();
+    if (distortion || lens) {
+        ID3D11PixelShader* ours;
         UINT size[2];
         float jitter[2];
-        if (ours && r->context && camera_small(&size[0], &size[1], jitter)) ID3D11DeviceContext_PSSetShader(r->context, ours, NULL, 0);
+        if (r->context && camera_small(&size[0], &size[1], jitter)) {
+            ours = lens ? small_scene_lens(lens, size[0], size[1]) : small_scene_distortion();
+            if (ours) ID3D11DeviceContext_PSSetShader(r->context, ours, NULL, 0);
+        }
     }
 }
 

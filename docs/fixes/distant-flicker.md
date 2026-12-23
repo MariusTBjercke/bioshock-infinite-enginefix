@@ -38,7 +38,7 @@ limit is 20 units.
 Reported 2026-12-23 with factor 2: aiming with the sniper rifle zooms, but shows no sight; it appears for a
 moment after a shot. In that session's log the game's limit goes from 10 to 15 for a few seconds at a
 time, and the fix made that 30. The likely reason is that the sight is nearer than 30 units and the recoil
-moves it. Since then only the normal limit is multiplied. Not seen in the game yet.
+moves it. Since then only the normal limit is multiplied. Seen in the game on 2026-12-23: the sight is there.
 
 ## Verified
 
