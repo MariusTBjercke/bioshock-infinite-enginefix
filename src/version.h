@@ -3,4 +3,4 @@
 #pragma once
 
 #define ENGINEFIX_VERSION       "0.1.2"
-#define ENGINEFIX_VERSION_BIN   0,1,1,0
+#define ENGINEFIX_VERSION_BIN   0,1,2,0

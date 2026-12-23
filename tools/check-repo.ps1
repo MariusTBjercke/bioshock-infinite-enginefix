@@ -45,6 +45,9 @@ if ((Test-Path CHANGELOG.md) -and (Test-Path src\version.h)) {
         if ($header -notmatch "#define ENGINEFIX_VERSION\s+`"$([regex]::Escape($changelog))`"") {
             $versionProblems += "ENGINEFIX_VERSION differs from CHANGELOG.md ($changelog)"
         }
+        if ($header -notmatch "#define ENGINEFIX_VERSION_BIN\s+$($changelog -replace '\.', ','),0") {
+            $versionProblems += "ENGINEFIX_VERSION_BIN differs from CHANGELOG.md ($changelog)"
+        }
     }
     Report 'versions match' $versionProblems
 }
