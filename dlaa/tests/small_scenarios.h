@@ -20,6 +20,8 @@ static struct {
     ID3D11VertexShader* corner_vs;
     game_state rays;                       // the first pass of the light shafts
     int ray, ray_ours;                     // draw with it; the shader was not the game's
+    char* occlusion;                       // the handle of the game's ambient occlusion
+    double occlusion_off;                  // how far its places in the view are off
     double ray_off;                        // how far its direction into the world is off
     int bend, bend_ours;                   // draw with 1: distort, 2: lens, 3: shafts_like; the shader was not the game's
     double moved[2];                       // how far the picture moved, 1 is its whole width or height
@@ -66,6 +68,50 @@ static ID3DBlob* distort_code(const char* entry, const char* model)
     ID3DBlob* b = NULL;
     if (FAILED(D3DCompile(k_distort, sizeof k_distort - 1, NULL, NULL, NULL, entry, model, 0, 0, &b, NULL))) exit(1);
     return b;
+}
+
+// The game's ambient occlusion works out where a pixel is in the view with place * 2 - 1.
+static const char k_occlusion[] =
+    "cbuffer C : register(b0) { float4 Size; }; RWTexture2D<float4> To : register(u0);\n"
+    "[numthreads(32, 32, 1)] void cs(uint2 id : SV_DispatchThreadID) { To[id] = float4((id + 0.5) * Size.zw * 2 - 1, 0, 1); }\n";
+
+static ID3DBlob* occlusion_code(void)
+{
+    ID3DBlob* b = NULL;
+    if (FAILED(D3DCompile(k_occlusion, sizeof k_occlusion - 1, NULL, NULL, NULL, "cs", "cs_5_0", 0, 0, &b, NULL))) exit(1);
+    return b;
+}
+
+static void occlude(scene* s, int w, int h)
+{
+    float size[4];
+    D3D11_TEXTURE2D_DESC d = { 0 };
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11UnorderedAccessView *view, *none = NULL;
+    ID3D11Texture2D* to;
+    ID3D11Buffer *b, *no_buffer = NULL;
+    int i;
+    size[0] = (float)s->w; size[1] = (float)s->h; size[2] = 1 / size[0]; size[3] = 1 / size[1];
+    b = buffer(s, sizeof size, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, size);
+    d.Width = s->w; d.Height = s->h; d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+    d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; d.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    if (FAILED(ID3D11Device_CreateTexture2D(s->dev, &d, NULL, &to)) || FAILED(ID3D11Device_CreateUnorderedAccessView(s->dev, (ID3D11Resource*)to, NULL, &view))) exit(1);
+    ID3D11DeviceContext_CSSetConstantBuffers(s->ctx, 0, 1, &b);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(s->ctx, 0, 1, &view, NULL);
+    GAME(dispatch_t, 0x044)(&g_renderer, NULL, sm.occlusion, (s->w + 31) / 32, (s->h + 31) / 32, 1);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(s->ctx, 0, 1, &none, NULL);
+    ID3D11DeviceContext_CSSetConstantBuffers(s->ctx, 0, 1, &no_buffer);
+    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)rt.read, (ID3D11Resource*)to);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) exit(1);
+    sm.occlusion_off = 0;
+    for (i = 1; i < 8; i++) {
+        int px = w * i / 8, py = h * (8 - i) / 8;
+        const unsigned short* c = (const unsigned short*)((const char*)m.pData + py * m.RowPitch) + px * 4;
+        sm.occlusion_off = max(sm.occlusion_off, fabs(from_half(c[0]) - (2 * (px + 0.5) / w - 1)));
+        sm.occlusion_off = max(sm.occlusion_off, fabs(from_half(c[1]) - (2 * (py + 0.5) / h - 1)));
+    }
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
+    DROP(b); DROP(view); DROP(to);
 }
 
 // The light shafts: a quad over the scene's part of a target, and the place in the world from that.
@@ -228,7 +274,7 @@ static void small_draw(scene* s)
     sm.bias_cube = set_texture(sm.cube);
     g_texture.wrong += set_texture(NULL) != sm.bias_scene;
     if (sm.bend) bend(s, w, h);
-    if (sm.ray) rays(s, w, h);
+    if (sm.ray) { rays(s, w, h); occlude(s, w, h); }
     ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &s->hdr, s->dsv);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&rt.other + 8);
     GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -360,7 +406,7 @@ static unsigned long long hash_of(ID3DBlob* b)
 static void small_ini(int bypass, const char* dlaa)
 {
     char text[256];
-    sprintf_s(text, sizeof text, "light_shafts_shader=%016llx\ndistortion_shader=%016llx\nlight_shafts_vertex_shader=%016llx\n%s", hash_of(compile("psTone", "ps_5_0")), hash_of(distort_code("ps", "ps_5_0")), hash_of(rays_code("vs", "vs_5_0")), dlaa);
+    sprintf_s(text, sizeof text, "light_shafts_shader=%016llx\ndistortion_shader=%016llx\nlight_shafts_vertex_shader=%016llx\nocclusion_shader=%016llx\n%s", hash_of(compile("psTone", "ps_5_0")), hash_of(distort_code("ps", "ps_5_0")), hash_of(rays_code("vs", "vs_5_0")), hash_of(occlusion_code()), dlaa);
     cam_ini(bypass, text);
 }
 
@@ -440,6 +486,9 @@ static void small_open(scene* s, UINT w, UINT h)
         sm.rays.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(rp)) - 4);
         sm.rays.layout = make_layout(k_quad, 2, made);
         ID3D10Blob_Release(rv); ID3D10Blob_Release(rp);
+        rv = occlusion_code();
+        sm.occlusion = (char*)make_shader(0x40, CODE(rv));
+        ID3D10Blob_Release(rv);
         sm.corner_vs = *(ID3D11VertexShader**)make_shader(0x24, CODE(v));
         sm.distort.vs = sm.corner_vs;
         sm.distort.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(p)) - 4);
@@ -460,7 +509,7 @@ static void small_close(scene* s)
     int i;
     rt_switch(2);
     for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
-    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout);
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout); if (sm.occlusion) IUnknown_Release((IUnknown*)(sm.occlusion - 4)); sm.occlusion = NULL;
     cam_close(s);
 }
 
@@ -502,6 +551,7 @@ static int small_plain(void)
     a = next_shot(e);
     sm.bend = sm.ray = 1;
     hud = small_frame(&s, a);
+    check("ambient occlusion at full size: the game's shader has the right places in the view", sm.occlusion_off < 0.002);
     check("light shafts at full size: the game's shader has the right directions", !sm.ray_ours && sm.ray_off < 0.002);
     check("distortion at full size: the game's shader moves the picture by 0.1 and -0.05", !sm.bend_ours && fabs(sm.moved[0] - 0.1) < 0.002 && fabs(sm.moved[1] + 0.05) < 0.002);
     a = next_shot(e);
@@ -531,6 +581,7 @@ static int small_plain(void)
     printf("        the material moves the small picture by %.4f and %.4f of its size\n", sm.moved[0], sm.moved[1]);
     check("a material that reads the scene, in a small scene: as far as at full size", sm.bend_ours && log_has("fits the small scene now") && !log_has("left as it is") && fabs(sm.moved[0] - 0.032) < 0.002 && fabs(sm.moved[1] - 0.016) < 0.002);
     check("shadow maps: 1.5 times as many texels a pixel, and the setting itself is untouched", fabs(shadow_texels() - 1.875f) < 1e-5 && *(float*)game_at(0x131921C) == 1.25f);
+    check("characters far away: the number follows the picture's size, the game's own is untouched", fabs(character_number() - 320 / 1.5f) < 1e-3 && *(float*)game_at(0xF417E8) == 320);
     *(float*)game_at(0x131921C) = 2;
     small_run(&s, e, 2, SMALL_W, SMALL_H, hud);
     check("shadow maps: another setting of the player's is followed", fabs(shadow_texels() - 3) < 1e-5);
@@ -538,6 +589,8 @@ static int small_plain(void)
     small_run(&s, e, 4, SMALL_W, SMALL_H, hud);
     check("a shader that names the constant but does not use it, as for the light shafts, is left alone", !sm.bend_ours && fabs(sm.moved[0]) < 0.002 && fabs(sm.moved[1]) < 0.002);
     printf("        directions of the light shafts are off by %.4f\n", sm.ray_off);
+    printf("        places of the ambient occlusion are off by %.4f\n", sm.occlusion_off);
+    check("ambient occlusion in a small scene: the right places too", sm.occlusion_off < 0.002 && log_has("ambient occlusion") && !log_has("left as it is"));
     check("light shafts in a small scene: the same directions as at full size", sm.ray_ours && sm.ray_off < 0.002);
     sm.bend = sm.ray = 0;
     check("the same while the game's draws are predicated", all_whole());
@@ -545,7 +598,7 @@ static int small_plain(void)
 
     rt_switch(0);
     for (i = 0; i < 6; i++) small_frame(&s, next_shot(e));
-    check("shadow maps: switched off, the game's own value", shadow_texels() == 2);
+    check("shadow maps: switched off, the game's own value", shadow_texels() == 2 && character_number() == 320);
     rt_switch(1);
     for (i = 0; i < 4; i++) small_frame(&s, next_shot(e));
 

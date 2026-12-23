@@ -152,7 +152,7 @@ ScreenPercentage at 100.
    one. One pass over the screen then gives those pixels the motion of their thing. At most 200 units and 30 degrees in
    a frame; unclear ones keep the camera's motion.
 5. **The history is dropped** for the first picture, after a pause of 0.3 s, on the game's own camera cut flag, on another
-   view, and on a jump of 1500 units, 60 degrees, or 15 degrees in the field of view. The log says why, 30 times at most.
+   view, and on a jump of 1500 units, 60 degrees, or a zoom of 3 times from one frame to the next. The log says why, 8 times for each reason.
 6. **Exposure.** DLSS dims small, very bright lamps, and bloom then gets less light from them. `exposure` (default 0.1)
    is given to DLSS as its exposure scale, on top of its automatic exposure. Lower keeps more light, but moving
    pictures get a little less exact. `-` on the number pad switches between the value and 1 (DLSS's own choice).

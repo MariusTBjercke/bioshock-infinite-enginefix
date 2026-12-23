@@ -6,4 +6,6 @@
 int corner_shader_fits(const void* code, UINT size);
 // New bytecode, to be freed, for a scene of width x height in a texture of full_width x full_height. NULL when
 // something in the shader is not as expected.
+// The same for the game's ambient occlusion (HDAO), compute shaders that take the scene's size for the texture's.
+void* corner_occlusion_code(const void* code, UINT size, float grow_x, float grow_y);   // as long as the original
 void* corner_shader_code(const void* code, UINT size, UINT width, UINT height, UINT full_width, UINT full_height, UINT* new_size);

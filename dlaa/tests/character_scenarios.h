@@ -36,7 +36,7 @@ static skin g_skins[2 * MESH_VERTICES];
 static unsigned short g_indices[2 * MESH_TRIANGLES * 3];
 
 enum { KNOWN, SHIFTED, UNKNOWN, THING, KINDS };  // shader: the game's, one that moves the vertices further, another one; without bones
-typedef struct { int on, mesh, kind, own, instances, held; double at[3], yaw, bend; } actor;   // own: gets a motion of its own; held: the weapon
+typedef struct { int on, mesh, kind, own, instances, held; double at[3], yaw, bend, scale; } actor;   // own: gets a motion of its own; held: the weapon
 typedef struct { actor a[ACTORS]; float local[ACTORS][16], bones[ACTORS][840]; } pose;
 
 static struct {
@@ -97,6 +97,7 @@ static void set_pose(const shot* p, const actor* list)
         const actor* a = &o->a[i];
         float* l = o->local[i];
         l[0] = (float)cos(a->yaw); l[2] = (float)-sin(a->yaw); l[5] = 1; l[8] = (float)sin(a->yaw); l[10] = (float)cos(a->yaw); l[15] = 1;
+        if (a->scale) { int q; for (q = 0; q < 11; q++) l[q] *= (float)a->scale; }
         for (k = 0; k < 3; k++) l[12 + k] = (float)(a->at[k] - p->e.at[k]);
         for (k = 0; k < 70; k++) put_bone(o->bones[i] + k * 12, a->bend * (k == 23 || k == 69 ? 1 : 0.1), a->bend * 4, 0);
     }

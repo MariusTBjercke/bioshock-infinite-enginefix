@@ -31,6 +31,7 @@ static struct {
     ID3D11Buffer* rays_constants;
     struct { int record; ID3D11PixelShader* shader; } material[MOST_MATERIALS];   // NULL: could not be made
     int material_count;
+    struct { ID3D11ComputeShader* shader; int tried; } occlusion[2];
     UINT material_size[2];             // the scene that they were made for
     float sharpness;                   // for the draw with "sharpen"
     ID3D11Buffer* constants;
@@ -68,6 +69,8 @@ void small_scene_rays(ID3D11DeviceContext* c, UINT width, UINT height)
 
 static void drop_materials(void)
 {
+    int i;
+    for (i = 0; i < 2; i++) { DROP(g.occlusion[i].shader); g.occlusion[i].tried = 0; }
     while (g.material_count) { g.material_count--; DROP(g.material[g.material_count].shader); }
 }
 
@@ -88,14 +91,37 @@ static ID3D11PixelShader* make_material(int record, UINT width, UINT height)
     return made;
 }
 
+static void for_size(UINT width, UINT height)
+{
+    if (g.material_size[0] == width && g.material_size[1] == height) return;
+    drop_materials();
+    g.material_size[0] = width; g.material_size[1] = height;
+}
+
+ID3D11ComputeShader* small_scene_occlusion(int which, void* game_shader, UINT width, UINT height)
+{
+    int record = shaders_find(game_shader);
+    shader_record s;
+    void *code, *changed = NULL;
+    if (!g.device || !width || !height) return NULL;
+    for_size(width, height);
+    if (g.occlusion[which].tried) return g.occlusion[which].shader;
+    g.occlusion[which].tried = 1;
+    if (!shaders_get(record, &s)) return NULL;
+    code = malloc(s.size);
+    if (code && shaders_read(record, code)) changed = corner_occlusion_code(code, s.size, (float)g.width / width, (float)g.height / height);
+    if (changed && FAILED(ID3D11Device_CreateComputeShader(g.device, changed, s.size, NULL, &g.occlusion[which].shader))) g.occlusion[which].shader = NULL;
+    logf_("small scene: ambient occlusion %016llx %s", s.hash, g.occlusion[which].shader ? "fits the small scene now" : "is left as it is, its shader is not as expected");
+    free(changed);
+    free(code);
+    return g.occlusion[which].shader;
+}
+
 ID3D11PixelShader* small_scene_material(int record, UINT width, UINT height)
 {
     int i;
     if (!g.device) return NULL;
-    if (g.material_size[0] != width || g.material_size[1] != height) {
-        drop_materials();
-        g.material_size[0] = width; g.material_size[1] = height;
-    }
+    for_size(width, height);
     for (i = 0; i < g.material_count; i++) if (g.material[i].record == record) return g.material[i].shader;
     if (i == MOST_MATERIALS) return NULL;
     g.material[i].record = record;

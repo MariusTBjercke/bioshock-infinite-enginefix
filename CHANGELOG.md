@@ -8,6 +8,10 @@
   full size, and patterns and reflections that are placed by the screen have the right size. DLAA was right already.
 - Quality, Balanced and Performance: light shafts are no longer missing.
 - Quality, Balanced and Performance: shadows of characters and things are as sharp, and reach as far, as at full size.
+- Quality, Balanced and Performance: people far away move and talk as smoothly as at full size.
+- Quality, Balanced and Performance: the game's own ambient occlusion (Very High and Ultra) is no longer too dark on one side of
+  the picture and too light on the other.
+- Aiming with the sniper rifle no longer gives a few raw frames, and large things that turn no longer smear.
 - A few short hiccups in a long session no longer switch it off for good. If it gives up, a text on screen says why.
 - The menu no longer reacts to an arrow key that was pressed before it was opened.
 

@@ -176,6 +176,24 @@ static void game_scene_call(void)
     memcpy(game_at(0x4A54E0), code, sizeof code);
 }
 
+// The handle of a compute shader is the shader itself plus 4.
+static void** __fastcall game_make_compute(game_renderer* r, void* edx, void** out, const game_bytes* code)
+{
+    ID3D11ComputeShader* s = NULL;
+    (void)edx;
+    ID3D11Device_CreateComputeShader(r->device, code->data, (SIZE_T)code->size, NULL, &s);
+    *out = s ? (char*)s + 4 : NULL;
+    return out;
+}
+
+static void __fastcall game_dispatch(game_renderer* r, void* edx, char* handle, UINT x, UINT y, UINT z)
+{
+    (void)edx;
+    ID3D11DeviceContext_CSSetShader(r->context, handle ? (ID3D11ComputeShader*)(handle - 4) : NULL, NULL, 0);
+    ID3D11DeviceContext_Dispatch(r->context, x, y, z);
+    ID3D11DeviceContext_CSSetShader(r->context, NULL, NULL, 0);
+}
+
 static void game_unused(void) { printf("  FAIL  a function was called that the stand-in does not have\n"); ExitProcess(1); }
 
 // The first bytes of the game's function, something that undoes them, and a jump to ours.
@@ -222,7 +240,8 @@ static void game_build(void)
     game_function(0x024, 0x646340, plain, 13, (void*)game_make_vertex);
     game_function(0x030, 0x644370, plain, 13, (void*)game_make_state);
     game_function(0x03C, 0x644A80, plain, 13, (void*)game_unused);
-    game_function(0x040, 0x644450, plain, 13, (void*)game_unused);
+    game_function(0x040, 0x644450, plain, 13, (void*)game_make_compute);
+    game_function(0x044, 0x646C10, "\x8B\x54\x24\x04\x53\x56\x8B\xD9\x5E\x5B", 10, (void*)game_dispatch);
     game_function(0x134, 0x650CA0, "\x53\x55\x56\x8B\x74\x24\x10\x57\x5F\x5E\x5D\x5B", 12, (void*)game_set_state);
     game_function(0x1FC, 0x6471E0, "\x53\x55\x56\x8B\x74\x24\x10\x8B\xE9\x5E\x5D\x5B", 12, (void*)game_draw);
     game_function(0x218, 0x6472C0, "\x83\xEC\x0C\x53\x55\x8B\x6C\x24\x18\x5D\x5B\x83\xC4\x0C", 14, (void*)game_draw_up);
@@ -244,6 +263,12 @@ static void game_build(void)
         memcpy(game_at(k_at[i]) + 4, &setting, 4);
     }
     *(float*)game_at(0x131921C) = 1.25f;
+    {
+        const void* number = game_at(0xF417E8);        // characters: size in pixels / 320
+        memcpy(game_at(0x44F3D2), "\xF3\x0F\x5E\x15", 4);
+        memcpy(game_at(0x44F3D2) + 4, &number, 4);
+        *(float*)game_at(0xF417E8) = 320;
+    }
     VirtualProtect(game_at(TABLE_RVA), 0x340, PAGE_READONLY, &old);
     g_renderer.table = game_slot_at(0);
 }
@@ -254,6 +279,7 @@ typedef void (__fastcall *resize_t)(game_renderer*, void*, game_viewport*, UINT,
 typedef void** (__fastcall *make_shader_t)(game_renderer*, void*, void**, const game_bytes*);
 typedef void** (__fastcall *make_state_t)(game_renderer*, void*, void**, const game_declaration*, void*, void*, void*, void*, void*, void*);
 typedef void (__fastcall *set_state_t)(game_renderer*, void*, void*);
+typedef void (__fastcall *dispatch_t)(game_renderer*, void*, char*, UINT, UINT, UINT);
 typedef void (__fastcall *game_draw_t)(game_renderer*, void*, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT);
 typedef void (__fastcall *game_draw_up_t)(game_renderer*, void*, UINT, UINT, UINT, UINT, UINT, UINT, UINT, UINT);
 typedef void (__fastcall *set_view_t)(game_renderer*, void*, const char* view, const float* vp, const float* origin);
@@ -267,6 +293,13 @@ static void* make_shader(UINT offset, const void* code, SIZE_T size)
     b.data = code; b.size = b.capacity = (int)size;
     GAME(make_shader_t, offset)(&g_renderer, NULL, &out, &b);
     return out;
+}
+
+static float character_number(void)
+{
+    const float* from;
+    memcpy((void*)&from, game_at(0x44F3D2) + 4, 4);
+    return *from;
 }
 
 // What the game's shadow code gets for ShadowTexelsPerPixel: the four have to agree.

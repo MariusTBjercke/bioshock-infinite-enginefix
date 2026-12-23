@@ -32,7 +32,7 @@
 #include "characters.h"
 #include "things.h"
 #include "game_build.h"
-#include "shadow_size.h"
+#include "pixel_size.h"
 #include "insert_point.h"
 #include "panel.h"
 #include "roundtrip.h"
@@ -220,5 +220,5 @@ void d3d_hooks_install(void)
     if (g_cfg.things && !things_install()) g_cfg.things = 0;
     if (!insert_point_install()) return;
     roundtrip_enable();
-    if (g_cfg.camera && g_cfg.shadows) shadow_size_install();
+    if (g_cfg.camera) pixel_size_install();
 }

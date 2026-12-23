@@ -37,6 +37,9 @@ typedef struct {
     uint64_t distortion_shader;   // [dlaa] distortion_shader: applies distortion to the scene
     int materials;       // [dlaa] materials: 0 leaves the game's materials that are wrong in the corner as they are
     int shadows;         // [dlaa] shadows: 0 leaves the size of the shadow maps as the small scene makes it
+    int detail;          // [dlaa] detail: the same for how characters far away are animated
+    int occlusion;       // [dlaa] occlusion: 0 leaves the game's own ambient occlusion (HDAO) wrong in a small scene
+    uint64_t occlusion_shader[2];
     uint64_t shafts_shader2;  // the game's other tone mapping shader
     int preset;          // 11 is K, 0 the one NVIDIA recommends for the mode
     float exposure;      // [dlaa] exposure, given to DLSS; below 1 small lamps keep more light

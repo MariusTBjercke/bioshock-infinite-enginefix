@@ -154,16 +154,28 @@ constants (`0x4E4250`) from the rectangle. From the code and in software; not se
 far away they fade, from the thing's size in pixels times `ShadowTexelsPerPixel` (`0x131921C`; four reads, at `0x59FB12`,
 `0x5A0654`, `0x5A1122` and `0x5ACE32`). In Quality the same mesh got 128x128 instead of 256x128. `shadow_size.c` points the four
 reads at a copy that is multiplied by full / small. The setting itself is not written, since the game saves its settings and it would
-grow with every start. `[dlaa] shadows=0` turns it off.
+grow with every start. `[dlaa] shadows=0` turns it off (the file is `pixel_size.c` now, with the next one).
+
+**Characters far away** (found 2026-12-23 in the code): `0x44F360` works out size in pixels / 320 for each character, and the game
+decides from it how often one that stands still is animated (every third frame at 0.21 and below), whether the face moves
+(0.06, 0.15) and blinks (0.45), and the level of detail (not on Ultra). In Quality all of it began at 2/3 of the distance. The one
+instruction that reads the 320 (`0x44F3D2`, number at `0xF417E8`) is pointed at a copy, 320 * small / full. Not seen in
+the game. `[dlaa] detail=0` turns it off.
 
 **The small depth goes back after the tone mapping draw**, not before it: Advanced Configurator can replace that shader with one
 that reads the depth (`CleanDepthOfField`). The game's second tone mapping shader, `4166f71cb97bbdc7`, is known now as well; it
 is in none of the traces.
 
-**Known and not corrected:** the game's own ambient occlusion, for players without Advanced Configurator's VBAO. HDAO (compute shaders
-`f16641f4b22e2d04`, `51d074f41d0be508`) takes its size from the whole target and works out positions with `uv * 2 - 1`, so in a
-corner the middle of the view is in the wrong place: drawn in software, about 5 % of the pixels were off by more than 0.05. SSAO
-(`a04b6537435551d5`) has a radius in parts of the texture, 1.5 times too wide in Quality. Neither has been looked at in the game.
+**The game's own ambient occlusion**, for players without Advanced Configurator's VBAO. HDAO (compute shaders `f16641f4b22e2d04`
+and `51d074f41d0be508`, Very High and Ultra) works out where a pixel is in the view with `place * 2 - 1` for the whole target, so
+in a corner the middle of the view was in the wrong place. The plugin replaces the 2 with 2 * full / small (`corner_shader.c`) and
+binds that shader when the game runs it (renderer slot `+0x44`, `0x646C10`). In software, with a made-up room, 3 % of the pixels
+were off by more than 0.05 before and none after, against a target of the scene's own size. `[dlaa] occlusion=0` turns it
+off. Not seen in the game. **Not corrected:** SSAO (`a04b6537435551d5`, High and lower), whose radius is 1.5 times too wide in Quality.
+
+**Looked at and right** (review of 2026-12-23): level of detail and draw distance of static meshes, decals and particles go by
+distance, not pixels. Texture streaming uses the game thread's full-size view; `0x4A189A` is streaming for scene captures. Lights and
+distortion that fade by size do so too early, but only below Very High and only when tiny.
 
 ## 3. Choices
 

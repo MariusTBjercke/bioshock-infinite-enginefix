@@ -22,6 +22,7 @@ ID3D11PixelShader* small_scene_distortion(void);
 // A material of the game that is wrong in the corner (its number in shader_store.h), for a scene of this size in the corner.
 // NULL when it could not be made.
 ID3D11PixelShader* small_scene_material(int record, UINT width, UINT height);
+ID3D11ComputeShader* small_scene_occlusion(int which, void* game_shader, UINT width, UINT height);   // which: 0 or 1
 // For the game's first pass of the light shafts, after it has set its shaders: the vertex shader for a scene of this
 // size in the corner, with a constant of its own in slot 13, which the game does not use.
 void small_scene_rays(ID3D11DeviceContext* c, UINT width, UINT height);

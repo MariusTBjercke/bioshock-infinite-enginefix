@@ -30,6 +30,7 @@ typedef struct {
 typedef void (__fastcall *set_state_t)(renderer*, void*, char* state);
 typedef void (__fastcall *draw_t)(renderer*, void*, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i);
 typedef void (__fastcall *draw_up_t)(renderer*, void*, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h);
+typedef void (__fastcall *dispatch_t)(renderer*, void*, char* handle, UINT x, UINT y, UINT z);
 static set_state_t o_set_state;
 static draw_t o_draw;
 static draw_up_t o_draw_up;
@@ -238,6 +239,21 @@ static void __fastcall draw_up(renderer* r, void* edx, void* a, void* b, void* c
     if (g_back) after_draw(r);
 }
 
+// The game's ambient occlusion. The handle of a compute shader is the shader itself plus 4.
+static dispatch_t o_dispatch;
+static void __fastcall dispatch(renderer* r, void* edx, char* handle, UINT x, UINT y, UINT z)
+{
+    UINT size[2];
+    float jitter[2];
+    if (handle && !g_done && roundtrip_wanted() && camera_small(&size[0], &size[1], jitter)) {
+        uint64_t hash = shaders_hash(handle - 4);
+        int which = hash && hash == g_cfg.occlusion_shader[0] ? 0 : hash && hash == g_cfg.occlusion_shader[1] ? 1 : -1;
+        ID3D11ComputeShader* ours = which < 0 ? NULL : small_scene_occlusion(which, handle - 4, size[0], size[1]);
+        if (ours) handle = (char*)ours + 4;
+    }
+    o_dispatch(r, edx, handle, x, y, z);
+}
+
 void insert_point_frame_end(UINT width, UINT height)
 {
     g_next = NULL;
@@ -255,4 +271,13 @@ static const game_slot k_slots[] = {
     { "draw indexed from memory", TABLE + 0x218, 0x6472C0, 8, { 0x83, 0xEC, 0x0C, 0x53, 0x55, 0x8B, 0x6C, 0x24 }, (void*)draw_up, (void**)&o_draw_up },
 };
 
-int insert_point_install(void) { return game_slots_patch(k_slots, sizeof k_slots / sizeof k_slots[0]); }
+static const game_slot k_dispatch[] = {
+    { "run compute shader", TABLE + 0x044, 0x646C10, 8, { 0x8B, 0x54, 0x24, 0x04, 0x53, 0x56, 0x8B, 0xD9 }, (void*)dispatch, (void**)&o_dispatch },
+};
+
+int insert_point_install(void)
+{
+    if (!game_slots_patch(k_slots, sizeof k_slots / sizeof k_slots[0])) return 0;
+    if (g_cfg.occlusion && !game_slots_patch(k_dispatch, 1)) logf_("small scene: the game's ambient occlusion stays as it is");
+    return 1;
+}

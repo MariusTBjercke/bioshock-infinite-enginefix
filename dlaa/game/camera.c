@@ -346,15 +346,17 @@ int camera_reproject(const camera* now, const camera* before, float out[16])
 int camera_jumped(const camera* now, const camera* before, const char** why)
 {
     static const double degree = 3.14159265358979 / 180;
-    double distance2 = 0, turn = 0, wide;
+    double distance2 = 0, turn = 0, zoom;
     int i;
     for (i = 0; i < 3; i++) distance2 += ((double)now->origin[i] - before->origin[i]) * ((double)now->origin[i] - before->origin[i]);
     for (i = 0; i < 9; i++) turn += (double)now->turn[i] * before->turn[i];   // 1 + 2 cos(angle)
-    wide = fabs(atan(1 / now->p00) - atan(1 / before->p00)) * 2;
+    // The motion vectors have the zoom in them, so only a jump counts. The sniper rifle goes from 82 to 16 degrees in
+    // three or four frames, by up to 2.5 times in one.
+    zoom = now->p00 > before->p00 ? now->p00 / before->p00 : before->p00 / now->p00;
     *why = now->state != before->state ? "another view" :
            !(distance2 < 1500.0 * 1500.0) ? "the camera moved more than 1500 units" :
            !((turn - 1) / 2 > cos(60 * degree)) ? "the camera turned more than 60 degrees" :
-           !(wide < 15 * degree) ? "the field of view changed more than 15 degrees" : NULL;
+           !(zoom < 3) ? "the picture was zoomed more than 3 times" : NULL;
     return *why != NULL;
 }
 

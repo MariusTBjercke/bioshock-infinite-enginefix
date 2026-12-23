@@ -64,6 +64,15 @@ static int dlaa_things(void)
     act_frame(&s, f++, a);
     check("but not when they move little", act_good(1, 0));
 
+    // A large thing that turns by 6 degrees: its matrix changes by more than that of a small one.
+    memset(a, 0, sizeof a);
+    a[0].on = 1; a[0].kind = THING; a[0].scale = 6;
+    stand(&a[0], f, 0, -200, 1500);
+    act_frame(&s, f++, a);
+    a[0].own = 1; a[0].yaw += 0.105;
+    act_frame(&s, f++, a);
+    check("a thing of 6 times the size that turns has its own motion", act_good(1, 0));
+
     // More than one stencil has numbers for.
     memset(a, 0, sizeof a);
     for (i = 0; i < ACTORS; i++) { a[i].on = 1; a[i].kind = THING; stand(&a[i], f, (i % 20 - 10) * 130, (i / 20 - 7) * 110, 1500); }

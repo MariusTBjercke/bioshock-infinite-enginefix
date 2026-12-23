@@ -103,13 +103,25 @@ static UINT head_of(const thing* t)
 
 static double place(const list* l, const thing* t, int i) { return (double)t->local[12 + i] - l->shift[i]; }
 
+// The length of a row, where the scale is. Not below 1: a small thing that turns fast is a blur anyway.
+static double scale_of(const thing* s, const thing* t, int i)
+{
+    double a = 0, b = 0;
+    int k;
+    for (k = 0; k < 3; k++) { a += (double)s->local[i * 4 + k] * s->local[i * 4 + k]; b += (double)t->local[i * 4 + k] * t->local[i * 4 + k]; }
+    return max(1, sqrt(max(a, b)));
+}
+
 // How far the thing is from one of the other frame, in units; a turn counts like the end of an arm of 100.
 static double apart(const list* a, const thing* s, const list* b, const thing* t)
 {
     double sum = 0, turn = 0;
     int i, k;
     for (i = 0; i < 3; i++) { double d = place(a, s, i) - place(b, t, i); sum += d * d; }
-    for (i = 0; i < 3; i++) for (k = 0; k < 3; k++) turn = max(turn, fabs((double)s->local[i * 4 + k] - t->local[i * 4 + k]));
+    for (i = 0; i < 3; i++) {
+        double scale = scale_of(s, t, i);
+        for (k = 0; k < 3; k++) turn = max(turn, fabs((double)s->local[i * 4 + k] - t->local[i * 4 + k]) / scale);
+    }
     return sqrt(sum) + 100 * turn;
 }
 
@@ -145,7 +157,10 @@ static int may_be_same(const thing* s, const thing* t)
     double sum = 0;
     int i, k;
     for (i = 0; i < 3; i++) { double d = place(g_now, s, i) - place(g_old, t, i); sum += d * d; }
-    for (i = 0; i < 3; i++) for (k = 0; k < 3; k++) if (fabs((double)s->local[i * 4 + k] - t->local[i * 4 + k]) > WIDEST) return 0;
+    for (i = 0; i < 3; i++) {
+        double widest = WIDEST * scale_of(s, t, i);
+        for (k = 0; k < 3; k++) if (fabs((double)s->local[i * 4 + k] - t->local[i * 4 + k]) > widest) return 0;
+    }
     return sum < FARTHEST * FARTHEST;
 }
 

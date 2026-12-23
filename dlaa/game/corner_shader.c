@@ -391,3 +391,32 @@ void* corner_shader_code(const void* code, UINT size, UINT width, UINT height, U
     *new_size = at;
     return out;
 }
+
+// HDAO works out where a pixel is in the view with place * 2 - 1, for the whole texture. In the corner the 2 has to be
+// 2 * full / small. It is written into the shader, twice in a row: (0, 0, 2, 2) or (2, 2, 0, 0).
+void* corner_occlusion_code(const void* code, UINT size, float grow_x, float grow_y)
+{
+    static const float k_two[2][4] = { { 0, 0, 2, 2 }, { 2, 2, 0, 0 } };
+    unsigned char* out;
+    UINT h[4], at;
+    int found = 0, k;
+    if (!parts_of((const unsigned char*)code, size)) return NULL;
+    checksum((const unsigned char*)code, size, h);
+    if (memcmp(h, (const unsigned char*)code + 4, sizeof h)) return NULL;
+    out = (unsigned char*)malloc(size);
+    if (!out) return NULL;
+    memcpy(out, code, size);
+    for (at = 32; at + 20 <= size; at += 4)
+        for (k = 0; k < 2; k++) {
+            float two[2];
+            if (rd32(out + at) != FLOAT4 || memcmp(out + at + 4, k_two[k], 16)) continue;
+            two[0] = 2 * grow_x; two[1] = 2 * grow_y;
+            memcpy(out + at + (k ? 4 : 12), two, sizeof two);
+            found++;
+            break;
+        }
+    if (!found) { free(out); return NULL; }
+    checksum(out, size, h);
+    memcpy(out + 4, h, sizeof h);
+    return out;
+}

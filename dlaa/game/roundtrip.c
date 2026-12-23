@@ -23,7 +23,7 @@
 #include "motion_pass.h"
 #include "picture_compare.h"
 #include "small_scene.h"
-#include "shadow_size.h"
+#include "pixel_size.h"
 #include "texture_bias.h"
 #include "trace.h"
 #include <d3d11_4.h>
@@ -113,8 +113,15 @@ void roundtrip_note(const char* why)
 // The next picture starts without the last one.
 static void forget(const char* why)
 {
-    static int told;
-    if (g_beforeAt && told < 30) { told++; logf_("roundtrip: history dropped: %s", why); }
+    // Some times for each reason, so that a common one does not hide the others. The reasons are texts in the code.
+    static struct { const char* why; int told; } k[16];
+    int i;
+    for (i = 0; g_beforeAt && i < 16; i++) {
+        if (!k[i].why) k[i].why = why;
+        if (k[i].why != why) continue;
+        if (k[i].told++ < 8) logf_("roundtrip: history dropped: %s", why);
+        break;
+    }
     g_beforeAt = 0;
     characters_forget();
     things_forget();
@@ -852,7 +859,7 @@ void roundtrip_frame_end(void)
     things_frame_end();
     if (camera_small(&width, &height, jitter)) roundtrip_small_off("the scene did not come by the insert point");
     if (!g_planned) camera_scene(0, 0);
-    shadow_size_frame(g_planned ? g_grow : 1);
+    pixel_size_frame(g_planned ? g_grow : 1);
     // One or two small views may be on their way when this stops, so the hooks stay awake for some frames.
     if (g_planned) g_drain = 4;
     else if (g_drain > 0) g_drain--;
