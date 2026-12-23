@@ -1024,7 +1024,7 @@ static const struct { const char* name; int (*run)(void); } k_scenarios[] = {
     { "build", other_build }, { "bytes", other_bytes }, { "old", NULL }, { "overlay", overlay },
     { "circle", circle }, { "circle-draw", circle_draw },
     { "rt", rt_works }, { "rt-off", rt_off }, { "rt-missing", rt_missing }, { "rt-wrong", rt_wrong },
-    { "rt-killed", rt_killed }, { "rt-slow", rt_slow }, { "rt-memory", rt_memory }, { "rt-overlay", rt_overlay }, { "rt-panel", rt_panel }, { "rt-sharp", sharp },
+    { "rt-killed", rt_killed }, { "rt-hiccups", rt_hiccups }, { "rt-slow", rt_slow }, { "rt-memory", rt_memory }, { "rt-overlay", rt_overlay }, { "rt-panel", rt_panel }, { "rt-sharp", sharp },
     { "rt-exit", rt_exit }, { "rt-large", rt_large },
     { "dlaa-motion", dlaa_motion }, { "dlaa-frames", dlaa_frames }, { "dlaa-jitter", dlaa_jitter }, { "dlaa-view", dlaa_view },
     { "dlaa-missing", dlaa_missing }, { "dlaa-refused", dlaa_refused }, { "dlaa-bytes", dlaa_bytes },
@@ -1076,7 +1076,7 @@ static int finish(const char* name, HANDLE h, const char* out_path)
     CloseHandle(h);
     text = read_file(out_path);
     printf("%s", text ? text : "");
-    code |= helper_left(text);
+    code |= helper_left(text, out_path);
     if (code > 1) printf("  FAIL  exit code 0x%08lX\n", code);
     if (!text || !strstr(text, "  ok  ")) { printf("  FAIL  it checked nothing\n"); code = 1; }
     free(text);

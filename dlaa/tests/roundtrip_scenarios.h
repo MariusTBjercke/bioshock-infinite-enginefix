@@ -28,14 +28,21 @@ static void install_helper(const char* folder, const char* name)
 }
 
 // After a scenario has ended: none of the helpers it named may be left.
-static int helper_left(const char* text)
+// Windows gives the numbers of ended processes to new ones, so the file is looked at too: nothing else is stopped.
+static int helper_left(const char* text, const char* out_path)
 {
+    char own[MAX_PATH], path[MAX_PATH];
     int left = 0;
+    DWORD n;
+    strcpy_s(own, MAX_PATH, out_path);
+    strcpy_s(strrchr(own, '\\') + 1, MAX_PATH - (strrchr(own, '\\') + 1 - own), "dlaa\\dsf-dlss5-helper.exe");
     while (text && (text = strstr(text, "helper process ")) != NULL) {
         HANDLE h;
         text += 15;
-        h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, strtoul(text, NULL, 10));
+        h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, strtoul(text, NULL, 10));
         if (!h) continue;
+        n = MAX_PATH;
+        if (!QueryFullProcessImageNameA(h, 0, path, &n) || _stricmp(path, own)) { CloseHandle(h); continue; }
         if (WaitForSingleObject(h, 3000) == WAIT_TIMEOUT) { printf("  FAIL  a helper is left\n"); TerminateProcess(h, 1); left = 1; }
         CloseHandle(h);
     }
@@ -442,12 +449,21 @@ static int rt_off(void)
 
 // ---- it does not --------------------------------------------------------
 
+// The text on screen keeps its textures for the next time, which is not what is counted here.
+static void no_text(void)
+{
+    char path[MAX_PATH];
+    sprintf_s(path, MAX_PATH, "%s\\bioshock_infinite_dlaa.ini", g_folder);
+    WritePrivateProfileStringA("screen", "text", "0", path);
+}
+
 static int gives_up(const char* reason)
 {
     scene s;
     ULONG a, b;
     int i;
     game_build();
+    no_text();
     load_plugin();
     rt_scene(&s, 320, 180);
     for (i = 0; i < 2000 && !log_has("roundtrip: off, the game draws as always"); i++) { frame(&s, 1, NULL); Sleep(10); }
@@ -481,6 +497,35 @@ static DWORD WINAPI kill_soon(LPVOID process)
     return 0;
 }
 
+// More hiccups than it tries again, but with a good while between them, as over a long evening.
+static int rt_hiccups(void)
+{
+    scene s;
+    ULONG a, b;
+    HANDLE h;
+    int k, i, ready = 1;
+    game_build();
+    rt_ini(1, 1000, 100);
+    load_plugin();
+    rt_scene(&s, 320, 180);
+    for (k = 0; k < 6 && ready; k++) {
+        ready = rt_wait(&s, RT_READY, 15000);
+        if (!ready) break;
+        for (i = 0; i < 620; i++) frame(&s, 1, NULL);
+        h = open_helper();
+        TerminateProcess(h, 1);
+        WaitForSingleObject(h, 2000);
+        CloseHandle(h);
+        frame(&s, 1, NULL);
+    }
+    check("six hiccups with 600 good frames between them: a new helper each time", ready && k == 6 && rt_wait(&s, RT_READY, 15000));
+    check("it does not give up", !log_has("roundtrip: off, the game draws as always"));
+    rt_switch(2);
+    for (i = 0; i < 500 && rt_state() != RT_IDLE; i++) Sleep(10);
+    check("everything is released", !rt_destroy(&s, &a, &b));
+    return g_failed;
+}
+
 static int rt_killed(void)
 {
     scene s;
@@ -489,6 +534,7 @@ static int rt_killed(void)
     int k, i;
     game_build();
     rt_ini(1, 1000, 100);
+    no_text();
     load_plugin();
     rt_scene(&s, 320, 180);
     for (k = 0; k < 4; k++) {

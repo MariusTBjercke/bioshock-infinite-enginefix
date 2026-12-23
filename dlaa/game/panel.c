@@ -7,10 +7,13 @@
 #include <string.h>
 
 #define MESSAGE_MS 3000
+#define GAVE_UP_MS 10000
+#define NOTHING_MS 10000         // on, and no picture came back for so long
 
 enum { ROW_DLAA, ROW_MODE, ROW_SHARP, ROW_LAMPS, ROW_MODEL, ROWS };
 static int g_open, g_row, g_pressed;
 static ULONGLONG g_until;              // the message goes away
+static ULONGLONG g_cameAt;             // the last picture from DLSS, or when it was switched on
 static float g_lamps;                  // the value - goes back to
 static const float k_lamps[] = { 1, 0.5f, 0.25f, 0.1f, 0.05f, 0.02f };
 #define LAMPS ((int)(sizeof k_lamps / sizeof *k_lamps))
@@ -92,16 +95,21 @@ static void change(int by)
 
 static void keys(void)
 {
-    int show = 0;
+    int show = 0, up, down, left, right;
     if (pressed(g_cfg.rt_key)) { set_on(!roundtrip_look().on); show = 1; }
     if (g_cfg.runtime && pressed(g_cfg.exposure_key)) { set_lamps(roundtrip_look().exposure == 1 ? g_lamps : 1, 0); show = 1; }
     if (pressed(g_cfg.menu_key)) g_open = !g_open;
+    // Looked at also while the menu is closed. Otherwise a press from then, in the game, counts when it opens.
+    // Without Num Lock the number pad gives the arrow keys.
+    up = pressed(VK_NUMPAD8) | pressed(VK_UP);
+    down = pressed(VK_NUMPAD2) | pressed(VK_DOWN);
+    left = pressed(VK_NUMPAD4) | pressed(VK_LEFT);
+    right = pressed(VK_NUMPAD6) | pressed(VK_RIGHT);
     if (g_open) {
-        // Without Num Lock the number pad gives the arrow keys.
-        if (pressed(VK_NUMPAD8) | pressed(VK_UP)) g_row = (g_row + ROWS - 1) % ROWS;
-        if (pressed(VK_NUMPAD2) | pressed(VK_DOWN)) g_row = (g_row + 1) % ROWS;
-        if (pressed(VK_NUMPAD4) | pressed(VK_LEFT)) change(-1);
-        if (pressed(VK_NUMPAD6) | pressed(VK_RIGHT)) change(1);
+        if (up) g_row = (g_row + ROWS - 1) % ROWS;
+        if (down) g_row = (g_row + 1) % ROWS;
+        if (left) change(-1);
+        if (right) change(1);
     }
     if (show) g_until = GetTickCount64() + MESSAGE_MS;
 }
@@ -136,6 +144,8 @@ static void write(text_span* s, const roundtrip_state_now* r)
     char text[64];
     row(s, ROW_DLAA, g_cfg.mode ? "DLSS" : "DLAA", !r->on ? "OFF" : r->ready ? "ON" : "starting...");
     if (!r->on && r->why) span_printf(s, "     %s\n", r->why);
+    if (r->on && g_cfg.runtime && GetTickCount64() - g_cameAt > NOTHING_MS)
+        span_printf(s, "     No picture reaches DLSS here. In the game it needs bloom on and ScreenPercentage 100\n");
     if (r->width) sprintf_s(text, sizeof text, "%s (%ux%u)", roundtrip_mode_name(g_cfg.mode), r->width, r->height);
     else sprintf_s(text, sizeof text, "%s", roundtrip_mode_name(g_cfg.mode));
     if (g_cfg.mode || g_open) row(s, ROW_MODE, "Mode", text);
@@ -155,6 +165,7 @@ static void write(text_span* s, const roundtrip_state_now* r)
 void panel_frame(ID3D11Device* device, ID3D11DeviceContext* context, IDXGISwapChain* swap)
 {
     static int broken;
+    static const char* told;
     char text[1024] = "";
     text_span s = { text, sizeof text, 0 };
     roundtrip_state_now r;
@@ -163,6 +174,10 @@ void panel_frame(ID3D11Device* device, ID3D11DeviceContext* context, IDXGISwapCh
     keys();
     r = roundtrip_look();
     count(&r);
+    if (r.came_back || !r.on) g_cameAt = GetTickCount64();
+    // It gave up by itself: say so, nobody pressed a key.
+    if (r.why != told && r.why && !r.on) g_until = GetTickCount64() + GAVE_UP_MS;
+    told = r.why;
     if (broken || !g_cfg.screen_text || (!g_open && GetTickCount64() >= g_until)) return;
     write(&s, &r);
     __try { screen_text_draw(device, context, swap, text); }

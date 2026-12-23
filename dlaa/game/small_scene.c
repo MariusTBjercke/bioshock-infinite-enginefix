@@ -193,20 +193,22 @@ int small_scene_stretch(const scene_inputs* in, ID3D11ShaderResourceView* from, 
     kept k;
     if (!g.device || g.device != in->device || g.width != in->width || g.height != in->height) return 0;
     begin(c, &k);
-    DROP(g.small_depth);
-    if (make_target(&g.corner, width, height, DXGI_FORMAT_R32_FLOAT)) {
-        D3D11_BOX box = { 0, 0, 0, width, height, 1 };
-        ID3D11DeviceContext_CopySubresourceRegion(c, (ID3D11Resource*)g.corner.t, 0, 0, 0, 0, (ID3D11Resource*)in->depth, 0, &box);
-        g.small_depth = in->depth;
-        ID3D11Texture2D_AddRef(g.small_depth);
+    __try {
+        DROP(g.small_depth);
+        if (make_target(&g.corner, width, height, DXGI_FORMAT_R32_FLOAT)) {
+            D3D11_BOX box = { 0, 0, 0, width, height, 1 };
+            ID3D11DeviceContext_CopySubresourceRegion(c, (ID3D11Resource*)g.corner.t, 0, 0, 0, 0, (ID3D11Resource*)in->depth, 0, &box);
+            g.small_depth = in->depth;
+            ID3D11Texture2D_AddRef(g.small_depth);
+        }
+        if (from) draw(c, &g.color, from, g.blend, width, height, jitter);
+        draw(c, &g.depth, in->depth_view, g.closest, width, height, jitter);
+        // The copies are still without the game's predicate.
+        ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
+        if (from) COPY(c, in->color, g.color.t);
+        COPY(c, in->depth, g.depth.t);
     }
-    if (from) draw(c, &g.color, from, g.blend, width, height, jitter);
-    draw(c, &g.depth, in->depth_view, g.closest, width, height, jitter);
-    // The copies are still without the game's predicate.
-    ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
-    if (from) COPY(c, in->color, g.color.t);
-    COPY(c, in->depth, g.depth.t);
-    end(c, &k);
+    __finally { end(c, &k); }
     return 1;
 }
 
@@ -216,10 +218,12 @@ int small_scene_sharpen(const scene_inputs* in, float sharpness)
     if (!g.device || g.device != in->device || g.width != in->width || g.height != in->height) return 0;
     g.sharpness = sharpness;
     begin(in->context, &k);
-    draw(in->context, &g.color, in->color_view, g.sharpen, in->width, in->height, NULL);
-    ID3D11DeviceContext_OMSetRenderTargets(in->context, 0, NULL, NULL);
-    COPY(in->context, in->color, g.color.t);
-    end(in->context, &k);
+    __try {
+        draw(in->context, &g.color, in->color_view, g.sharpen, in->width, in->height, NULL);
+        ID3D11DeviceContext_OMSetRenderTargets(in->context, 0, NULL, NULL);
+        COPY(in->context, in->color, g.color.t);
+    }
+    __finally { end(in->context, &k); }
     return 1;
 }
 
@@ -255,10 +259,12 @@ void small_scene_shafts(ID3D11DeviceContext* c, UINT width, UINT height, UINT fu
     if (t && d.Width == full_width / 4 && d.Height == full_height / 4 && d.MipLevels == 1 && d.ArraySize == 1 && d.SampleDesc.Count == 1) {
         if (d.Format == s.Format && make_target(&g.shafts, d.Width, d.Height, d.Format)) {
             begin(c, &k);
-            draw(c, &g.shafts, v, g.blend, width / 4, height / 4, NULL);
-            ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
-            COPY(c, t, g.shafts.t);
-            end(c, &k);
+            __try {
+                draw(c, &g.shafts, v, g.blend, width / 4, height / 4, NULL);
+                ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
+                COPY(c, t, g.shafts.t);
+            }
+            __finally { end(c, &k); }
         }
         else roundtrip_note("the light shafts cannot be stretched, their format is not as expected");
     }

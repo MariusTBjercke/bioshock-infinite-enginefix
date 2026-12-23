@@ -99,7 +99,7 @@ log says why, once for each reason.
 
 | What | Then |
 |---|---|
-| Timeout, dead helper, error from the helper, fence trouble | The helper is stopped and everything shared is thrown away, so a late result reaches nobody. New try after `retry_seconds`, three times; then off |
+| Timeout, dead helper, error from the helper, fence trouble | The helper is stopped and everything shared is thrown away, so a late result reaches nobody. New try after `retry_seconds`, three times; then off, with a text on screen. After 600 good frames earlier failures are forgotten |
 | New size or new device | New session after half a second; does not count as a failure |
 | No helper file, no `nvngx_dlss.dll` or one that is refused (`bypass=0`), too little address space, the game's device lost, no shared fences, exception | Off |
 | Textures at the insert point are not what we expect | That frame is left alone |

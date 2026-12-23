@@ -87,6 +87,7 @@ static int g_planned;                // this frame asked for small views
 // because the game changed something, or stay off until the key is pressed.
 enum { AGAIN, CHANGED, OFF };
 #define MOST_FAILURES 3
+#define GOOD_FRAMES 600           // after so many frames of a session, earlier failures do not count any more
 
 static const char k_low_memory[] = "too little address space is free";
 static const char k_resized[] = "the picture has a new size";
@@ -581,6 +582,7 @@ static const char* send_frame(session* s, const scene_inputs* in, const camera* 
     }
     g_backCount++;
     if (n == 1) logf_("roundtrip: the first frame came back after %.2f ms", t);
+    if (n == GOOD_FRAMES) g_failures = 0;   // it works: a hiccup an hour from now is a new one
     return NULL;
 }
 
@@ -755,6 +757,7 @@ void __cdecl dlaa_roundtrip_switch(int on)
     if (!g_enabled) return;
     EnterCriticalSection(&g_lock);
     g_on = on == 1;
+    if (on == 1 && g_state == CLOSING && g_closeKind == OFF) g_closeKind = CHANGED;   // it would switch off again
     g_gaveUp = NULL;
     g_noSmall = NULL;
     g_failures = 0;
