@@ -34,6 +34,7 @@ Home key.
 
 Known limits:
 - Leaves and water may smear a little when they move.
+- The TV static of Elizabeth's tears looks smoother than it should.
 - With bloom turned off completely, DLSS may not start.
 - If something looks wrong, press * to compare, and look at
   bioshock_infinite_dlaa.log.

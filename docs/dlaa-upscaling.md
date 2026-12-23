@@ -148,7 +148,7 @@ with the viewport of the whole target (`0x4CCAA0`), but takes the direction into
 vertex's place in that target. In Quality the scene's right edge got the direction for 0.33 instead of 1. The pixel shader
 masks by the distance between that point in the world and the light, so nearly everything was masked away. The plugin binds
 `rays` in `small_scene.hlsl` instead, with the place in the scene. The blur passes are right: the game works out their
-constants (`0x4E4250`) from the rectangle. From the code and in software; not seen in the game when this was written.
+constants (`0x4E4250`) from the rectangle. From the code and in software; seen in the game on 2026-12-23.
 
 **Shadow maps of characters and things** (found 2026-12-23 in two traces from the same spot): the game picks their size, and how
 far away they fade, from the thing's size in pixels times `ShadowTexelsPerPixel` (`0x131921C`; four reads, at `0x59FB12`,
