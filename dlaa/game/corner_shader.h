@@ -9,6 +9,8 @@ int corner_shader_fits(const void* code, UINT size);
 // Tears: things that the game covers with TV static, new in every frame. "find" gives where in the bytecode, 0 for any
 // other shader. "clean" is the same shader without the static, to be freed, for a corner when the sizes differ.
 UINT corner_static_find(const void* code, UINT size);
+// The same for a draw that is blended by its alpha: only when the static is in the color alone. Other materials too.
+UINT corner_static_blended(const void* code, UINT size);
 void* corner_static_clean(const void* code, UINT size, UINT width, UINT height, UINT full_width, UINT full_height, UINT* new_size);
 // Light shafts with sliding dust: where in the bytecode mist and dust come together, 0 for any other shader. The parts are
 // the same shader with the mist alone (dust 0) or the dust alone (1), as long as the original, to be freed.

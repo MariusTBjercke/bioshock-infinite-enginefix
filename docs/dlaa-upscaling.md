@@ -173,9 +173,24 @@ to 0, so DLSS sees a clean surface. The same draw goes twice more into a texture
 without it subtracted, only where the depth is equal. What is left is what the static does, however strong the game's constants make
 it, and is added to the picture after DLSS and sharpening. In software: in DLAA the finished picture is the game's own to 0.001; in
 Quality 86 % of the contrast is left. It is off until a frame has come by the insert point, or the static would be lost. The texture
-is 66 MB on the card at 3840x2160, from the first tear on. Not covered: what is translucent, such as a tear that is not open yet
-and the beam (`place * 5` in another way), and fog or smoke in front of the thing does not weaken its static. `[dlaa] tears=0` turns it off.
-Seen in the game by the owner on 2026-12-23, in Quality; tears that are not open yet were not looked at on their own.
+is 66 MB on the card at 3840x2160, from the first tear on. Fog or
+smoke in front of the thing does not weaken its static. `[dlaa] tears=0` turns it off.
+Seen in the game by the owner on 2026-12-23, in Quality.
+
+**Translucent ones** (the same file, 2026-12-29). A tear that is not open yet, what is seen in it and the beam have the same static as
+`noise(place * 5 + a jump) * A + B`, with A from 1.4 to 3.8, and are mixed with the scene by their alpha. The clean shader gets 0 for A and
+B + A / 2 for B. The two draws into the plugin's texture are weighed with the alpha, so what is left is again just what the static
+does. They keep the game's own depth test, because such a draw leaves no depth to compare with. When there is static in the
+texture already, one more draw before them weakens it by the alpha, as the game's draw does with the picture. Without it two layers on
+top of each other had 142 % of the static.
+
+- **Which shaders:** 45 of 15652 in 19 materials, among them `TearHintB_MAT` (72 packages), `Unsubstantiated_mat` (68), `UnsubstantiatedFocused_mat`,
+  `TearBeam_MAT`, the large and quest tears, and a few others with the same static, such as `InterrogationJitter_MAT`. The code follows
+  what the static reaches: if that is the alpha or a decision, the shader is left alone.
+- **Left alone:** `Tear_Unstable_mat` (80 packages), whose alpha has the static too. What it does then depends on what is behind.
+- **In software** (`dlaa-hint`, `dlaa-hint-quality`, `dlaa-hint-twice`, `dlaa-hint-unstable`): exact in DLAA, 85 % of the contrast in Quality; the same on the card.
+- In the game (2026-12-29, 38 minutes, by the owner): nothing looked wrong, the frame time stayed the same. By the log
+  `UnsubstantiatedFocused_mat` was drawn this way. `TearHintB_MAT` and the beam were not met, and DLSS on and off were not compared on a tear.
 
 **The dust in light shafts** (all modes, `shaft_dust.c`). It is no particles. The shaft is a mesh, added to the scene (blend 1, 1)
 without writing depth. Its shader adds a mist and two layers of a 128 x 128 picture of dust, tiled 30 x 55 and 20 x 32 times, which

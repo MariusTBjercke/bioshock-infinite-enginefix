@@ -11,12 +11,14 @@ typedef struct {
     USHORT rigid;                      // places a rigid thing: LocalToWorld is the start of slot 0, the view of slot 1
 } shader_skin;
 
+enum { TEAR_SOLID = 1, TEAR_BLENDED = 2 };       // for which draws
+
 typedef struct {
     uint64_t hash;       // FNV-1a 64 of the bytecode, the same in every session
     LONGLONG offset;     // in the temporary file, -1 when it was not kept
     UINT size;
     char stage;          // 'v', 'g', 'p' or 'c'
-    char tear;           // it has the static of the game's tears (tear_static.c)
+    char tear;           // it has the static of the game's tears (tear_static.c): TEAR_SOLID, TEAR_BLENDED or both
     char dust;           // a light shaft with dust that slides over it (shaft_dust.c)
     char uses_place;     // a material that is wrong in the corner (corner_shader.c)
     shader_skin skin;

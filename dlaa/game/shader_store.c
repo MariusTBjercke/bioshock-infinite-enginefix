@@ -110,7 +110,7 @@ void shaders_add(void* object, char stage, const void* code, SIZE_T size)
             s->stage = stage;
             s->offset = -1;
             memset(&s->skin, 0, sizeof s->skin);
-            s->tear = stage == 'p' && corner_static_find(code, (UINT)size) != 0;
+            s->tear = stage != 'p' ? 0 : (corner_static_find(code, (UINT)size) ? TEAR_SOLID : 0) | (corner_static_blended(code, (UINT)size) ? TEAR_BLENDED : 0);
             s->dust = stage == 'p' && corner_dust_find(code, (UINT)size) != 0;
             s->uses_place = stage == 'p' && corner_shader_fits(code, (UINT)size);
             if (stage == 'v') skin_shader_read(code, (UINT)size, &s->skin);

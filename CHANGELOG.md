@@ -6,6 +6,8 @@
 
 - All modes, DLAA too: the dust that floats in light shafts stays as sharp and clear as with DLSS off. DLSS washed out more than half
   of it. `dust=0` turns it off.
+- All modes, DLAA too: the TV static of tears that are not open yet, of what is seen in them and of the beam stays as well. The
+  unstable tears still lose some of it. `tears=0` turns it off.
 
 **Engine Fix**
 

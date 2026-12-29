@@ -16,7 +16,7 @@
 #include <string.h>
 
 enum { OP_CUSTOM = 53, OP_MIN = 51, OP_MUL = 56, OP_SAMPLE = 69, OP_SAMPLE_L = 72, OP_TEMPS = 104 };
-enum { IS_TEMP = 0, IS_INPUT = 1, IS_NUMBER = 4, IS_TEXTURE = 7, IS_CONSTANT = 8 };
+enum { IS_TEMP = 0, IS_INPUT = 1, IS_OUTPUT = 2, IS_NUMBER = 4, IS_TEXTURE = 7, IS_CONSTANT = 8 };
 #define DST_XY 0x00100032u
 #define DST_XYZW 0x001000F2u
 #define SRC_XYXX 0x00100046u
@@ -521,17 +521,134 @@ UINT corner_static_find(const void* code, UINT size)
     return found;
 }
 
+// Does nothing of what the instruction at "from" works out reach the shader's alpha or decide about a pixel?
+static int only_in_color(const UINT* t, UINT count, UINT from)
+{
+    static const UCHAR k_no_result[] = { OP_BREAKC, OP_CONTINUEC, OP_DISCARD, OP_IF, OP_RETC, OP_SWITCH };
+    unsigned char mark[256] = { 0 };       // the parts of each register that depend on it
+    UINT at, length;
+    int depth = 0;
+    for (at = 2; at < from; at += length) {      // not one that is made in a branch: the other way may put something else there
+        const UINT op = t[at] & 0x7FF;
+        length = op == OP_CUSTOM ? t[at + 1] : (t[at] >> 24) & 127;
+        if (!length || length > from - at) return 0;
+        if (op == OP_IF || op == OP_SWITCH || op == OP_LOOP) depth++;
+        if (op == OP_ENDIF || op == OP_ENDSWITCH || op == OP_ENDLOOP) depth--;
+    }
+    if (depth) return 0;
+    for (at = from; at < count; at += length) {
+        operand a[OPERANDS];
+        const UINT op = t[at] & 0x7FF;
+        UINT n, head, i, results = 1, wanted = 15;
+        int marked = at == from;
+        length = op == OP_CUSTOM ? (at + 1 < count ? t[at + 1] : 0) : (t[at] >> 24) & 127;
+        if (!length || length > count - at || is_declaration(op) || op == OP_LOOP || !read_operands(t + at, length, a, &n, &head)) return 0;
+        if (op == OP_IF || op == OP_SWITCH) depth++;
+        if (op == OP_ENDIF || op == OP_ENDSWITCH) depth--;
+        if (memchr(k_no_result, (int)op, sizeof k_no_result) && op < 256) results = 0;
+        if (op == OP_SINCOS || op == OP_UDIV || op == OP_IMUL || op == OP_UMUL || op == OP_SWAPC) results = 2;
+        if (results == 1 && n) wanted = parts_read(t[at + a[0].at], 15);
+        if (op == OP_DP2) wanted = 3;
+        if (op == OP_DP3) wanted = 7;
+        if (op == OP_DP4 || op == OP_SAMPLE || op == OP_SAMPLE_L) wanted = 15;
+        for (i = results; i < n; i++) {
+            if (a[i].type != IS_TEMP) continue;
+            if (a[i].index[0] >= sizeof mark) return 0;
+            if (mark[a[i].index[0]] & parts_read(t[at + a[i].at], (op == OP_SAMPLE || op == OP_SAMPLE_L) && i == 1 ? 3 : wanted)) marked = 1;
+        }
+        if (marked && !results) return 0;
+        for (i = 0; i < results && i < n; i++) {
+            UINT parts = parts_read(t[at + a[i].at], 15);
+            if (a[i].type == IS_OUTPUT && marked && parts & 8) return 0;
+            if (a[i].type != IS_TEMP) continue;
+            if (a[i].index[0] >= sizeof mark) return 0;
+            if (marked) mark[a[i].index[0]] |= (unsigned char)parts;
+            else if (depth <= 0) mark[a[i].index[0]] &= (unsigned char)~parts;
+        }
+    }
+    return 1;
+}
+
+// The same static on what is translucent: tears that are not open yet, what is seen in them, the beam. There it is
+//   place * 5 + a jump, a read of the noise there, noise * A + B
+// with other numbers for each material. Returns where that last instruction starts, 0 when there is none or more than one.
+static UINT find_grain(const UINT* t, UINT count)
+{
+    operand place = { 0 }, grain = { 0 };
+    UINT at, length, found = 0, place_parts = 0, grain_parts = 0;
+    for (at = 2; at < count; at += length) {
+        operand a[OPERANDS];
+        const UINT op = t[at] & 0x7FF;
+        UINT n, head, i, parts;
+        int fives = 0, constant = 0;
+        length = op == OP_CUSTOM ? (at + 1 < count ? t[at + 1] : 0) : (t[at] >> 24) & 127;
+        if (!length || length > count - at) return 0;
+        if (is_declaration(op)) continue;
+        if (!read_operands(t + at, length, a, &n, &head)) return 0;
+        if (!n || a[0].type != IS_TEMP) continue;
+        parts = parts_read(t[at + a[0].at], 15);
+        if (op == OP_MAD && n == 4 && grain_parts && a[1].type == IS_TEMP && a[1].index[0] == grain.index[0] &&
+            parts_read(t[at + a[1].at], parts) & grain_parts && t[at + a[2].at] == ONE_NUMBER && t[at + a[3].at] == ONE_NUMBER) {
+            if (found) return 0;
+            found = at;
+        }
+        for (i = 1; i < n; i++) {
+            if (a[i].type == IS_NUMBER && has_fives((const unsigned char*)(t + at + a[i].at))) fives = 1;
+            if (a[i].type == IS_CONSTANT) constant = 1;
+        }
+        i = op == OP_SAMPLE && n >= 2 && place_parts && a[1].type == IS_TEMP && a[1].index[0] == place.index[0] && (parts_read(t[at + a[1].at], 3) & place_parts);
+        if (a[0].index[0] == place.index[0]) place_parts &= ~parts;
+        if (a[0].index[0] == grain.index[0]) grain_parts &= ~parts;
+        if (i) { grain = a[0]; grain_parts = parts; }
+        if (op == OP_MAD && fives && constant) { place = a[0]; place_parts = parts; }
+    }
+    return found;
+}
+
+// Where in the bytecode the first of the two numbers is, 0 when the shader is not one of them or its static is in more than the color.
+UINT corner_static_blended(const void* code, UINT size)
+{
+    unsigned char* p = (unsigned char*)code;
+    slots s;
+    UINT count, at = corner_static_find(code, size), from, length, number;
+    const UINT* t;
+    if (!read_slots(p, size, &s)) return 0;
+    p = instructions_of(p, size, &count);
+    if (!p) return 0;
+    t = (const UINT*)p;
+    if (at) {                                    // the instruction that this number is in
+        number = (UINT)((const unsigned char*)code + at - p) / 4;
+        for (from = 2; from < count; from += length) {
+            length = (t[from] & 0x7FF) == OP_CUSTOM ? t[from + 1] : (t[from] >> 24) & 127;
+            if (!length || length > count - from) return 0;
+            if (from + length > number) break;
+        }
+        return from < count && only_in_color(t, count, from) ? at : 0;
+    }
+    from = find_grain(t, count);
+    if (!from || !only_in_color(t, count, from)) return 0;
+    return (UINT)(p - (const unsigned char*)code) + (from + ((t[from] >> 24) & 127) - 3) * 4;
+}
+
 void* corner_static_clean(const void* code, UINT size, UINT width, UINT height, UINT full_width, UINT full_height, UINT* new_size)
 {
     static const float none = 0;
     UINT h[4], at = corner_static_find(code, size);
     unsigned char *clean, *corner;
+    int blended = !at;
+    if (blended) at = corner_static_blended(code, size);
     if (!at) return NULL;
     checksum((const unsigned char*)code, size, h);
     if (memcmp(h, (const unsigned char*)code + 4, sizeof h)) return NULL;
     clean = (unsigned char*)malloc(size);
     if (!clean) return NULL;
     memcpy(clean, code, size);
+    if (blended) {                               // * 0 + what it is on average
+        float number[2];
+        memcpy(&number[0], clean + at, 4); memcpy(&number[1], clean + at + 8, 4);
+        number[1] += number[0] / 2;
+        memcpy(clean + at + 8, &number[1], 4);
+    }
     memcpy(clean + at, &none, sizeof none);      // * 0 + 1
     checksum(clean, size, h);
     memcpy(clean + 4, h, sizeof h);

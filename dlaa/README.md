@@ -189,7 +189,7 @@ not on their own, and under terms: credit with NVIDIA's marks, terms at least as
 commercial release. The helper contains NVIDIA's loader library, so the terms are for the helper too, also when the DLL
 is downloaded by the player. The helper's base, dsf-enhanced, is MIT and must be credited.
 
-**Tears** (`game/tear_static.c`, `tears=1`). The TV static on things from Elizabeth's tears is kept out of DLSS and put on the finished
+**Tears** (`game/tear_static.c`, `tears=1`). The TV static on things from Elizabeth's tears, and on tears that are not open yet, is kept out of DLSS and put on the finished
 picture. [How](../docs/dlaa-upscaling.md)
 
 **Dust in light shafts** (`game/shaft_dust.c`, `dust=1`). The dust is a picture that slides over the shaft, without motion vectors, so

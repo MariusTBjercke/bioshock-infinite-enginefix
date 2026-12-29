@@ -24,7 +24,8 @@ static struct {
     ID3D11ShaderResourceView* noise;
     unsigned char grain[64 * 64 * 4];
     float jump[4];
-    int tears;                             // draw with it
+    int tears;                             // draw with it, from HINT on translucent ones, that are not open yet
+    game_state hint, unstable, unstable2;
     game_state dust;                       // a light shaft with sliding dust
     ID3D11ShaderResourceView *specks, *mist;
     unsigned char speck[2][64 * 64 * 4];   // two sizes of the picture of dust, not alike
@@ -90,7 +91,16 @@ static const char k_tear[] =
     "float4 Jump; Texture2D Noise : register(t0); SamplerState S : register(s0);\n"
     "void vs(uint i : SV_VertexID, out float4 clip : TEXCOORD0, out float4 p : SV_Position) { p = clip = float4(i == 1 ? 0.8 : -0.8, i == 2 ? -0.8 : 0.8, 0.3, 1); }\n"
     "float4 ps(float4 clip : TEXCOORD0) : SV_Target { float2 place = clip.xy / clip.w * ScreenPositionScaleBias.xy + ScreenPositionScaleBias.wz;\n"
-    "  float n = (Noise.Sample(S, place * 5 + Jump.xy).g - 0.5) * 2 + 1; return float4(0.5 * n, 0.3 * n + 0.1, 0.2, 1); }\n";
+    "  float n = (Noise.Sample(S, place * 5 + Jump.xy).g - 0.5) * 2 + 1; return float4(0.5 * n, 0.3 * n + 0.1, 0.2, 1); }\n"
+    "float4 hint(float4 clip : TEXCOORD0) : SV_Target { float2 place = clip.xy / clip.w * ScreenPositionScaleBias.xy + ScreenPositionScaleBias.wz;\n"
+    "  float n = Noise.Sample(S, place * 5 + Jump.xy).g * 3.5 + 0.5; return float4(0.5 * n, 0.3 * n + 0.1, 0.2, Jump.z); }\n"
+    "float4 unstable(float4 clip : TEXCOORD0) : SV_Target { float2 place = clip.xy / clip.w * ScreenPositionScaleBias.xy + ScreenPositionScaleBias.wz;\n"
+    "  float n = Noise.Sample(S, place * 5 + Jump.xy).g * 3.5 + 0.5; return float4(0.5 * n, 0.3 * n + 0.1, 0.2, Jump.z * min(n, 1)); }\n"
+    "float4 unstable2(float4 clip : TEXCOORD0) : SV_Target { float2 place = clip.xy / clip.w * ScreenPositionScaleBias.xy + ScreenPositionScaleBias.wz;\n"
+    "  float n = (Noise.Sample(S, place * 5 + Jump.xy).g - 0.5) * 2 + 1; return float4(0.5 * n, 0.3 * n + 0.1, 0.2, Jump.z * min(n, 1)); }\n";
+enum { TEAR = 1, HINT, HINTS, UNSTABLE, UNSTABLE2 };       // HINTS: two on top of each other; UNSTABLE: with static in the alpha too, in both forms
+#define HINT_ALPHA 0.6f
+#define HINT_UNDER 0.25f
 
 static ID3DBlob* tear_code(const char* entry, const char* model)
 {
@@ -234,10 +244,12 @@ static void tear(scene* s, int w, int h)
     ID3D11Buffer *b[3] = { NULL, NULL, NULL }, *old_b[3];
     ID3D11ShaderResourceView* old_view;
     ID3D11SamplerState *sampler, *old_sampler;
-    ID3D11DepthStencilState* old_state;
-    UINT ref, n = 1;
+    ID3D11DepthStencilState *old_state, *state = NULL;
+    ID3D11BlendState *blend = NULL, *old_blend;
+    float factor[4];
+    UINT ref, mask, n = 1;
     place[0] = place[3] = (float)w / s->w / 2; place[1] = -(float)h / s->h / 2; place[2] = (float)h / s->h / 2;
-    sm.jump[0] = (rand() % 64) / 64.0f; sm.jump[1] = (rand() % 64) / 64.0f;
+    sm.jump[0] = (rand() % 64) / 64.0f; sm.jump[1] = (rand() % 64) / 64.0f; sm.jump[2] = HINT_ALPHA;
     b[0] = buffer(s, 16, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, sm.jump);
     b[2] = buffer(s, 32, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, place);
     if (FAILED(ID3D11Device_CreateSamplerState(s->dev, &sd, &sampler)) || FAILED(ID3D11Device_CreateRenderTargetView(s->dev, (ID3D11Resource*)s->hdrCopy, NULL, &target))) exit(1);
@@ -249,13 +261,28 @@ static void tear(scene* s, int w, int h)
     ID3D11DeviceContext_ClearDepthStencilView(s->ctx, s->dsv, D3D11_CLEAR_DEPTH, 1, 0);
     ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &target, s->dsv);
     ID3D11DeviceContext_OMSetDepthStencilState(s->ctx, s->zWrite, 0);
+    ID3D11DeviceContext_OMGetBlendState(s->ctx, &old_blend, factor, &mask);
+    if (sm.tears >= HINT) {                    // mixed with what is there, and without a depth of its own
+        static const D3D11_DEPTH_STENCIL_DESC zd = { TRUE, D3D11_DEPTH_WRITE_MASK_ZERO, D3D11_COMPARISON_LESS_EQUAL };
+        const float under[4] = { HINT_UNDER, HINT_UNDER, HINT_UNDER, 1 };
+        D3D11_BLEND_DESC bd = { 0 };
+        bd.RenderTarget[0].BlendEnable = TRUE;
+        bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA; bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO; bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+        bd.RenderTarget[0].BlendOp = bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD; bd.RenderTarget[0].RenderTargetWriteMask = 15;
+        if (FAILED(ID3D11Device_CreateDepthStencilState(s->dev, &zd, &state)) || FAILED(ID3D11Device_CreateBlendState(s->dev, &bd, &blend))) exit(1);
+        ID3D11DeviceContext_ClearRenderTargetView(s->ctx, target, under);
+        ID3D11DeviceContext_OMSetDepthStencilState(s->ctx, state, 0);
+        ID3D11DeviceContext_OMSetBlendState(s->ctx, blend, NULL, ~0u);
+    }
     ID3D11DeviceContext_RSSetViewports(s->ctx, 1, &all);
     ID3D11DeviceContext_PSSetConstantBuffers(s->ctx, 0, 3, b);
     ID3D11DeviceContext_PSSetShaderResources(s->ctx, 0, 1, &sm.noise);
     ID3D11DeviceContext_PSSetSamplers(s->ctx, 0, 1, &sampler);
-    GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&sm.tear + 8);
+    GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)(sm.tears == UNSTABLE2 ? &sm.unstable2 : sm.tears == UNSTABLE ? &sm.unstable : sm.tears >= HINT ? &sm.hint : &sm.tear) + 8);
     look(s->ctx, &g_before);
     GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    if (sm.tears == HINTS) GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     look(s->ctx, &g_seen);
     if (memcmp(&g_before, &g_seen, sizeof g_before)) rt.same_state = 0;
     ID3D11DeviceContext_OMSetDepthStencilState(s->ctx, old_state, ref);
@@ -264,6 +291,8 @@ static void tear(scene* s, int w, int h)
     ID3D11DeviceContext_PSSetSamplers(s->ctx, 0, 1, &old_sampler);
     if (n) ID3D11DeviceContext_RSSetViewports(s->ctx, n, old);
     DROP(b[0]); DROP(b[2]); DROP(old_b[0]); DROP(old_b[1]); DROP(old_b[2]); DROP(old_view); DROP(old_sampler); DROP(old_state); DROP(sampler); DROP(target);
+    ID3D11DeviceContext_OMSetBlendState(s->ctx, old_blend, factor, mask);
+    DROP(old_blend); DROP(state); DROP(blend);
 }
 
 // The game's ambient occlusion works out where a pixel is in the view with place * 2 - 1, and looks some pixels away: 6 * a sine.
@@ -678,7 +707,7 @@ static void small_open(scene* s, UINT w, UINT h)
     sm.tone.ps = s->psTone;
     {
         ID3DBlob *v = distort_code("vs", "vs_5_0"), *p = distort_code("ps", "ps_5_0"), *l = distort_code("lens", "ps_5_0"), *k = distort_code("shafts_like", "ps_5_0"), *o = distort_code("ssao_like", "ps_5_0");
-        ID3DBlob *tv = tear_code("vs", "vs_5_0"), *tp = tear_code("ps", "ps_5_0");
+        ID3DBlob *tv = tear_code("vs", "vs_5_0"), *tp = tear_code("ps", "ps_5_0"), *th = tear_code("hint", "ps_5_0"), *tu = tear_code("unstable", "ps_5_0"), *t2 = tear_code("unstable2", "ps_5_0");
         static const D3D11_INPUT_ELEMENT_DESC k_quad[] = { { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
         ID3DBlob *rv = rays_code("vs", "vs_5_0"), *rp = rays_code("ps", "ps_5_0");
         void* made = make_shader(0x24, CODE(rv));
@@ -688,7 +717,12 @@ static void small_open(scene* s, UINT w, UINT h)
         ID3D10Blob_Release(rv); ID3D10Blob_Release(rp);
         sm.tear.vs = *(ID3D11VertexShader**)make_shader(0x24, CODE(tv));
         sm.tear.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(tp)) - 4);
-        ID3D10Blob_Release(tv); ID3D10Blob_Release(tp);
+        sm.hint.vs = sm.unstable.vs = sm.unstable2.vs = sm.tear.vs;
+        sm.unstable2.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(t2)) - 4);
+        ID3D10Blob_Release(t2);
+        sm.hint.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(th)) - 4);
+        sm.unstable.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(tu)) - 4);
+        ID3D10Blob_Release(tv); ID3D10Blob_Release(tp); ID3D10Blob_Release(th); ID3D10Blob_Release(tu);
         {
             D3D11_TEXTURE2D_DESC nd = { 64, 64, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
             D3D11_SUBRESOURCE_DATA data = { sm.grain, 64 * 4, 0 };
@@ -726,7 +760,7 @@ static void small_close(scene* s)
     int i;
     rt_switch(2);
     for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
-    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.ssao_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout); DROP(sm.tear.vs); DROP(sm.tear.ps); DROP(sm.noise); DROP(sm.dust.vs); DROP(sm.dust.ps); DROP(sm.specks); DROP(sm.mist); if (sm.occlusion) IUnknown_Release((IUnknown*)(sm.occlusion - 4)); sm.occlusion = NULL;
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.ssao_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout); DROP(sm.tear.vs); DROP(sm.tear.ps); DROP(sm.hint.ps); DROP(sm.unstable.ps); DROP(sm.unstable2.ps); DROP(sm.noise); DROP(sm.dust.vs); DROP(sm.dust.ps); DROP(sm.specks); DROP(sm.mist); if (sm.occlusion) IUnknown_Release((IUnknown*)(sm.occlusion - 4)); sm.occlusion = NULL;
     cam_close(s);
 }
 
@@ -914,6 +948,13 @@ static int near_to(double a, double b) { return fabs(a - b) < 1e-4; }
 
 typedef struct { double worst, contrast, same, clean; } static_look;
 
+// For a translucent one: the color of the thing itself, without what is behind it.
+static double thing_of(double seen)
+{
+    double behind = sm.tears == HINTS ? (1 - HINT_ALPHA) * (1 - HINT_ALPHA) : 1 - HINT_ALPHA;
+    return sm.tears >= HINT ? (seen - behind * HINT_UNDER) / (1 - behind) : seen;
+}
+static double noise_of(double grain) { return sm.tears >= HINT && sm.tears != UNSTABLE2 ? grain * 3.5 + 0.5 : (grain - 0.5) * 2 + 1; }
 static float texel_of(const D3D11_MAPPED_SUBRESOURCE* m, int x, int y, int i) { return from_half(((const unsigned short*)((const char*)m->pData + y * m->RowPitch))[x * 4 + i]); }
 
 // The finished picture against what the game itself would draw, in the upper left part of the thing.
@@ -928,8 +969,8 @@ static static_look look_at_static(scene* s, int w, int h)
     if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) exit(1);
     for (y = H * 15 / 100; y < H * 45 / 100; y++) for (x = W * 15 / 100; x < W * 45 / 100; x++) {
         int u = (int)floor(((x + 0.5) / W * 5 + sm.jump[0]) * 64) & 63, v = (int)floor(((y + 0.5) / H * 5 + sm.jump[1]) * 64) & 63;
-        double noise = (sm.grain[(v * 64 + u) * 4 + 1] / 255.0 - 0.5) * 2 + 1, red = texel_of(&m, x, y, 0);
-        l.worst = max(l.worst, max(fabs(red - 0.5 * noise), max(fabs(texel_of(&m, x, y, 1) - 0.3 * noise - 0.1), fabs(texel_of(&m, x, y, 2) - 0.2))));
+        double noise = noise_of(sm.grain[(v * 64 + u) * 4 + 1] / 255.0), red = thing_of(texel_of(&m, x, y, 0));
+        l.worst = max(l.worst, max(fabs(red - 0.5 * noise), max(fabs(thing_of(texel_of(&m, x, y, 1)) - 0.3 * noise - 0.1), fabs(thing_of(texel_of(&m, x, y, 2)) - 0.2))));
         a += red; b += 0.5 * noise; aa += red * red; bb += 0.25 * noise * noise; ab += red * 0.5 * noise; n++;
     }
     ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
@@ -941,12 +982,12 @@ static static_look look_at_static(scene* s, int w, int h)
     ID3D11DeviceContext_CopySubresourceRegion(s->ctx, (ID3D11Resource*)rt.read, 0, 0, 0, 0, (ID3D11Resource*)slot, 0, NULL);
     if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) exit(1);
     for (y = h * 15 / 100; y < h * 45 / 100; y++) for (x = w * 15 / 100; x < w * 45 / 100; x++)
-        l.clean = max(l.clean, max(fabs(texel_of(&m, x, y, 0) - 0.5), fabs(texel_of(&m, x, y, 1) - 0.4)));
+        l.clean = max(l.clean, max(fabs(thing_of(texel_of(&m, x, y, 0)) - 0.5 * noise_of(0.5)), fabs(thing_of(texel_of(&m, x, y, 1)) - 0.3 * noise_of(0.5) - 0.1)));
     ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
     return l;
 }
 
-static int tear_in(const char* mode, int w, int h)
+static int tear_in(const char* mode, int w, int h, int kind)
 {
     enum { W = 768, H = 432 };
     char text[64];
@@ -959,7 +1000,7 @@ static int tear_in(const char* mode, int w, int h)
     small_ini(0, text);
     load_plugin();
     small_open(&s, W, H);
-    sm.tears = 1;
+    sm.tears = kind;
     for (i = 0; i < 1500 && !ready; i++) { small_frame(&s, next_shot(e)); ready = rt_state() == RT_READY && cam.sent && (int)cam.now->w == w && i > 3; Sleep(5); }
     check("the helper gets ready", ready);
     rt.same_state = 1;
@@ -973,23 +1014,34 @@ static int tear_in(const char* mode, int w, int h)
         l.clean = max(l.clean, one.clean);
     }
     printf("        five frames: contrast %.0f %%, the same grain %.2f, off by at most %.4f; the picture for DLSS is off by %.4f\n", 100 * l.contrast, l.same, l.worst, l.clean);
-    check("DLSS gets the thing without its static", l.clean < 0.001);
-    if (w == W) check("and the finished picture has the game's own static", l.worst < 0.001);
+    if (kind >= UNSTABLE) {
+        check("static in the alpha too: the game's draw is left alone", l.clean > 0.1 && !log_has("tears: static") && !log_has("keeps its static") && rt.same_state);
+        sm.tears = 0;
+        small_close(&s);
+        return g_failed;
+    }
+    check("DLSS gets the thing without its static", l.clean < 0.002);
+    if (w == W) check("and the finished picture has the game's own static", l.worst < (kind == TEAR ? 0.001 : 0.004));   // 16-bit floats, and up to four times the static
     // A grain is 2.4 x 1.4 pixels here and a pixel of the small scene 1.5, so it cannot be the same grain by grain.
     else check("and the finished picture has the static of this frame, nearly as strong", l.contrast > 0.75 && l.contrast < 1.1 && l.same > 0.55);
     check("the game's state after its draw is as before", rt.same_state);
     sm.no_insert_point = 1;
     for (i = 0; i < 3; i++) small_frame(&s, next_shot(e));
     l = look_at_static(&s, w, h);
-    check("without the insert point the game's draw is left alone", w != W || l.worst < 0.001);
+    check("without the insert point the game's draw is left alone", w != W || l.worst < 0.004);
     sm.no_insert_point = 0;
     sm.tears = 0;
     small_close(&s);
     return g_failed;
 }
 
-static int tear_dlaa(void) { return tear_in("DLAA", 768, 432); }
-static int tear_quality(void) { return tear_in("Quality", 512, 288); }
+static int tear_dlaa(void) { return tear_in("DLAA", 768, 432, TEAR); }
+static int tear_quality(void) { return tear_in("Quality", 512, 288, TEAR); }
+static int hint_dlaa(void) { return tear_in("DLAA", 768, 432, HINT); }
+static int hint_quality(void) { return tear_in("Quality", 512, 288, HINT); }
+static int hints_dlaa(void) { return tear_in("DLAA", 768, 432, HINTS); }
+static int unstable_dlaa(void) { return tear_in("DLAA", 768, 432, UNSTABLE); }
+static int unstable2_dlaa(void) { return tear_in("DLAA", 768, 432, UNSTABLE2); }
 
 // ---- the dust in a light shaft ------------------------------------------
 

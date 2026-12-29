@@ -261,10 +261,7 @@ static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, v
     if (tear_expected() && r->context && begin_tear(r->context)) {
         o_draw(r, edx, a, b, c, d, e, f, g, h, i);
         __try {
-            tear_next();
-            o_draw(r, edx, a, b, c, d, e, f, g, h, i);
-            tear_next();
-            o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+            while (tear_next()) o_draw(r, edx, a, b, c, d, e, f, g, h, i);
         }
         __finally { tear_end(); }
     }
