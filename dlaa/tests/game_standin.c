@@ -1031,7 +1031,7 @@ static const struct { const char* name; int (*run)(void); } k_scenarios[] = {
     { "dlaa-missing", dlaa_missing }, { "dlaa-refused", dlaa_refused }, { "dlaa-bytes", dlaa_bytes },
     { "dlaa-characters", dlaa_characters }, { "dlaa-weapon", dlaa_weapon }, { "dlaa-characters-off", dlaa_characters_off },
     { "dlaa-things", dlaa_things }, { "dlaa-things-off", dlaa_things_off },
-    { "dlaa-small", small_plain }, { "configurator", configurator_known }, { "configurator-other", configurator_other }, { "configurator-off", configurator_off }, { "dlaa-quality", small_quality }, { "dlaa-tear", tear_dlaa }, { "dlaa-tear-quality", tear_quality }, { "dlaa-quality-motion", small_motion }, { "dlaa-modes", small_modes },
+    { "dlaa-small", small_plain }, { "configurator", configurator_known }, { "configurator-other", configurator_other }, { "configurator-off", configurator_off }, { "dlaa-quality", small_quality }, { "dlaa-tear", tear_dlaa }, { "dlaa-tear-quality", tear_quality }, { "dlaa-dust", dust_dlaa }, { "dlaa-dust-quality", dust_quality }, { "dlaa-dust-off", dust_off }, { "dlaa-quality-motion", small_motion }, { "dlaa-modes", small_modes },
     { "dlaa-characters-bytes", dlaa_characters_bytes }, { "dlaa-characters-view", dlaa_characters_view },
 };
 #define SCENARIOS (int)(sizeof k_scenarios / sizeof k_scenarios[0])

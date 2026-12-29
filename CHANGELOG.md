@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**DLSS**
+
+- All modes, DLAA too: the dust that floats in light shafts stays as sharp and clear as with DLSS off. DLSS washed out more than half
+  of it. `dust=0` turns it off.
+
 **Engine Fix**
 
 - The picture of what Elizabeth offers (a coin, ammo, health) should no longer stay on screen when the use key is pressed just as

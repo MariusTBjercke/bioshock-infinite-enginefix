@@ -25,6 +25,7 @@
 #include "small_scene.h"
 #include "pixel_size.h"
 #include "configurator.h"
+#include "shaft_dust.h"
 #include "tear_static.h"
 #include "texture_bias.h"
 #include "trace.h"
@@ -320,7 +321,7 @@ static double part_below(const timing* t, double part)
 static void summary(void)
 {
     static struct { timing wait, off, on; double helper_gpu; UINT resets, lost, no_stencil, stretched; } t;   // only our thread comes here
-    UINT left, timeouts, tears;
+    UINT left, timeouts, tears, shafts;
     EnterCriticalSection(&g_lock);
     memcpy(&t, &g_time, sizeof t);
     memset(&g_time, 0, sizeof g_time);
@@ -329,6 +330,8 @@ static void summary(void)
     LeaveCriticalSection(&g_lock);
     tears = tear_counted();
     if (tears) logf_("tears: %u things with static", tears);
+    shafts = dust_counted();
+    if (shafts) logf_("dust: %u light shafts", shafts);
     if (t.wait.frames)
         logf_("roundtrip: %u frames, wait median %.2f ms, 99%% below %.2f ms, worst %.2f ms; the helper's own work %.2f ms; "
               "%u timeouts and %u failures so far, %u MB of address space free", t.wait.frames, part_below(&t.wait, 0.5),
@@ -741,6 +744,8 @@ void roundtrip_frame(const scene_inputs* in)
     __except (EXCEPTION_EXECUTE_HANDLER) { g_cfg.sharpness = 0; roundtrip_note("an exception while sharpening, no more of it"); }
     __try { tear_add(in->context, in->color); }
     __except (EXCEPTION_EXECUTE_HANDLER) { g_cfg.tears = 0; roundtrip_note("an exception while drawing the static of a tear, no more of it"); }
+    __try { dust_add(in->context, in->color); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { g_cfg.dust = 0; roundtrip_note("an exception while drawing the dust of a light shaft, no more of it"); }
     __try { plan_next(in); }
     __except (EXCEPTION_EXECUTE_HANDLER) { roundtrip_small_off("an exception while making textures"); }
     LeaveCriticalSection(&g_lock);
@@ -865,7 +870,7 @@ void roundtrip_frame_end(void)
     things_frame_end();
     if (camera_small(&width, &height, jitter)) roundtrip_small_off("the scene did not come by the insert point");
     if (!g_planned) camera_scene(0, 0);
-    if (!g_on && !g_drain) tear_close();
+    if (!g_on && !g_drain) { tear_close(); dust_close(); }
     pixel_size_frame(g_planned ? g_grow : 1);
     configurator_frame(g_planned ? g_grow : 1);
     // One or two small views may be on their way when this stops, so the hooks stay awake for some frames.

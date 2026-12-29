@@ -25,6 +25,11 @@ static struct {
     unsigned char grain[64 * 64 * 4];
     float jump[4];
     int tears;                             // draw with it
+    game_state dust;                       // a light shaft with sliding dust
+    ID3D11ShaderResourceView *specks, *mist;
+    unsigned char speck[2][64 * 64 * 4];   // two sizes of the picture of dust, not alike
+    float slide[4];
+    int dusty;                             // draw with it
     char* occlusion;                       // the handle of the game's ambient occlusion
     double occlusion_off;                  // how far its places in the view are off
     double occlusion_far;                  // how many pixels away it looks
@@ -92,6 +97,132 @@ static ID3DBlob* tear_code(const char* entry, const char* model)
     ID3DBlob* b = NULL;
     if (FAILED(D3DCompile(k_tear, sizeof k_tear - 1, NULL, NULL, NULL, entry, model, 0, 0, &b, NULL))) exit(1);
     return b;
+}
+
+// A light shaft: a mist, and two layers of dust that slide. It fades in front of what is there by reading the depth.
+static const char k_dust[] =
+    "cbuffer PSOffsetConstants : register(b2) { float4 ScreenPositionScaleBias; float4 MinZ_MaxZRatio; }\n"
+    "float4 Jitter; float4 Tiles; float4 Slide; float4 Strong; float4 Color;\n"
+    "Texture2D Dust : register(t0); Texture2D Mist : register(t1); Texture2D SceneDepthTexture : register(t2); SamplerState S : register(s0); SamplerState P : register(s1);\n"
+    "void vs(uint i : SV_VertexID, out float2 at : TEXCOORD0, out float4 clip : TEXCOORD1, out float4 p : SV_Position)\n"
+    "{ float2 c = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0); at = c; p = clip = float4(c.x * 2 - 1 + Jitter.x, 1 - c.y * 2 + Jitter.y, 0.3, 1); }\n"
+    "float4 ps(float2 at : TEXCOORD0, float4 clip : TEXCOORD1) : SV_Target {\n"
+    "  float3 c = (Dust.Sample(S, at * Tiles.xy + Slide.xy).rgb + Dust.Sample(S, at * Tiles.zw + Slide.zw).rgb) * Strong.z;\n"
+    "  c = Mist.Sample(S, at).x * Mist.Sample(S, at * 0.5).w + c; c *= Color.rgb;\n"
+    "  float d = SceneDepthTexture.SampleLevel(P, clip.xy / clip.w * ScreenPositionScaleBias.xy + ScreenPositionScaleBias.wz, 0).r;\n"
+    "  return float4(c * saturate((d - clip.z) / 0.01), 0); }\n";
+static const float k_tiles[4] = { 20.9f, 11.75f, 19.0f, 10.7f }, k_dust_color[4] = { 0.1f, 0.08f, 0.06f, 0 };   // 1.6 to 1.7 specks a pixel: the smaller picture
+#define DUST_STRONG 3.0f
+#define DUST_UNDER 0.125f        // the picture before the shaft
+#define DUST_MIST (128 / 255.0 * 128 / 255.0)
+
+static ID3DBlob* dust_code(const char* entry, const char* model)
+{
+    ID3DBlob* b = NULL;
+    if (FAILED(D3DCompile(k_dust, sizeof k_dust - 1, NULL, NULL, NULL, entry, model, 0, 0, &b, NULL))) exit(1);
+    return b;
+}
+
+static ID3D11ShaderResourceView* picture_of(ID3D11Device* dev, UINT w, UINT h, UINT mips, DXGI_FORMAT format, const D3D11_SUBRESOURCE_DATA* data)
+{
+    D3D11_TEXTURE2D_DESC d = { w, h, mips, 1, format, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+    ID3D11ShaderResourceView* v = NULL;
+    ID3D11Texture2D* t;
+    if (FAILED(ID3D11Device_CreateTexture2D(dev, &d, data, &t)) || FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource*)t, NULL, &v))) exit(1);
+    ID3D11Texture2D_Release(t);
+    return v;
+}
+
+static void dust_open(scene* s)
+{
+    static const unsigned char grey[4] = { 128, 128, 128, 128 };
+    D3D11_SUBRESOURCE_DATA specks[2] = { { sm.speck[0], 64 * 4, 0 }, { sm.speck[1], 32 * 4, 0 } }, mist = { grey, 4, 0 };
+    ID3DBlob *v = dust_code("vs", "vs_5_0"), *p = dust_code("ps", "ps_5_0");
+    int i;
+    srand(7);
+    for (i = 0; i < (int)sizeof sm.speck; i++) ((unsigned char*)sm.speck)[i] = rand() % 5 ? 0 : (unsigned char)(rand() >> 4);
+    sm.specks = picture_of(s->dev, 64, 64, 2, DXGI_FORMAT_R8G8B8A8_UNORM, specks);
+    sm.mist = picture_of(s->dev, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, &mist);
+    sm.dust.vs = *(ID3D11VertexShader**)make_shader(0x24, CODE(v));
+    sm.dust.ps = (ID3D11PixelShader*)((char*)make_shader(0x20, CODE(p)) - 4);
+    ID3D10Blob_Release(v); ID3D10Blob_Release(p);
+}
+
+// What the next draws of the stand-in need as it was.
+typedef struct { ID3D11Buffer *vs[3], *ps[3]; ID3D11ShaderResourceView* view[3]; ID3D11SamplerState* sampler[2]; ID3D11DepthStencilState* state; ID3D11BlendState* blend; float factor[4]; UINT mask, ref, n; D3D11_VIEWPORT port; } context_kept;
+
+static void keep_context(ID3D11DeviceContext* c, context_kept* k)
+{
+    k->n = 1;
+    ID3D11DeviceContext_VSGetConstantBuffers(c, 0, 3, k->vs); ID3D11DeviceContext_PSGetConstantBuffers(c, 0, 3, k->ps);
+    ID3D11DeviceContext_PSGetShaderResources(c, 0, 3, k->view); ID3D11DeviceContext_PSGetSamplers(c, 0, 2, k->sampler);
+    ID3D11DeviceContext_OMGetDepthStencilState(c, &k->state, &k->ref); ID3D11DeviceContext_OMGetBlendState(c, &k->blend, k->factor, &k->mask);
+    ID3D11DeviceContext_RSGetViewports(c, &k->n, &k->port);
+}
+
+static void give_context_back(ID3D11DeviceContext* c, context_kept* k)
+{
+    int i;
+    ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 3, k->vs); ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 3, k->ps);
+    ID3D11DeviceContext_PSSetShaderResources(c, 0, 3, k->view); ID3D11DeviceContext_PSSetSamplers(c, 0, 2, k->sampler);
+    ID3D11DeviceContext_OMSetDepthStencilState(c, k->state, k->ref); ID3D11DeviceContext_OMSetBlendState(c, k->blend, k->factor, k->mask);
+    if (k->n) ID3D11DeviceContext_RSSetViewports(c, 1, &k->port);
+    for (i = 0; i < 3; i++) { DROP(k->vs[i]); DROP(k->ps[i]); DROP(k->view[i]); }
+    DROP(k->sampler[0]); DROP(k->sampler[1]); DROP(k->state); DROP(k->blend);
+}
+
+// Something stands before the left half of the shaft.
+static void dust(scene* s, int w, int h)
+{
+    D3D11_SAMPLER_DESC sd = { D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE_ADDRESS_WRAP, 0, 1, D3D11_COMPARISON_NEVER, { 0 }, 0, D3D11_FLOAT32_MAX };
+    D3D11_DEPTH_STENCIL_DESC zd = { TRUE, D3D11_DEPTH_WRITE_MASK_ZERO, D3D11_COMPARISON_LESS_EQUAL };
+    D3D11_BLEND_DESC bd = { 0 };
+    D3D11_VIEWPORT all = { 0, 0, (float)w, (float)h, 0, 1 };
+    const float under[4] = { DUST_UNDER, DUST_UNDER, DUST_UNDER, 1 };
+    float place[8] = { 0 }, own[20] = { 0 }, *depth = (float*)malloc((size_t)s->w * s->h * 4);
+    D3D11_SUBRESOURCE_DATA data = { depth, s->w * 4, 0 };
+    ID3D11RenderTargetView* target;
+    ID3D11Buffer* b[3] = { NULL, NULL, NULL };
+    ID3D11ShaderResourceView* view[3];
+    ID3D11SamplerState* sampler[2];
+    ID3D11DepthStencilState* state;
+    ID3D11BlendState* blend;
+    static context_kept kept;
+    int x, y, i;
+    for (y = 0; y < (int)s->h; y++) for (x = 0; x < (int)s->w; x++) depth[y * s->w + x] = x >= w / 2 && x < w && y < h ? 0.9f : 0.2f;
+    place[0] = place[3] = (float)w / s->w / 2; place[1] = -(float)h / s->h / 2; place[2] = (float)h / s->h / 2;
+    for (i = 0; i < 4; i++) sm.slide[i] = (rand() % 1000) / 1000.0f;
+    own[0] = (float)(2 * cam.now->jitter[0] / w); own[1] = (float)(-2 * cam.now->jitter[1] / h);
+    memcpy(own + 4, k_tiles, 16); memcpy(own + 8, sm.slide, 16); own[14] = DUST_STRONG; memcpy(own + 16, k_dust_color, 16);
+    b[0] = buffer(s, 80, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, own);
+    b[2] = buffer(s, 32, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE, place);
+    view[0] = sm.specks; view[1] = sm.mist; view[2] = picture_of(s->dev, s->w, s->h, 1, DXGI_FORMAT_R32_FLOAT, &data);
+    free(depth);
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = bd.RenderTarget[0].DestBlend = bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE; bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+    bd.RenderTarget[0].BlendOp = bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD; bd.RenderTarget[0].RenderTargetWriteMask = 15;
+    if (FAILED(ID3D11Device_CreateSamplerState(s->dev, &sd, &sampler[1]))) exit(1);
+    sd.MipLODBias = (float)(log((double)w / s->w) / log(2.0));          // what the plugin gives the textures of a small scene
+    if (FAILED(ID3D11Device_CreateSamplerState(s->dev, &sd, &sampler[0])) || FAILED(ID3D11Device_CreateRenderTargetView(s->dev, (ID3D11Resource*)s->hdrCopy, NULL, &target)) ||
+        FAILED(ID3D11Device_CreateDepthStencilState(s->dev, &zd, &state)) || FAILED(ID3D11Device_CreateBlendState(s->dev, &bd, &blend))) exit(1);
+    keep_context(s->ctx, &kept);
+    ID3D11DeviceContext_ClearRenderTargetView(s->ctx, target, under);
+    ID3D11DeviceContext_ClearDepthStencilView(s->ctx, s->dsv, D3D11_CLEAR_DEPTH, 1, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &target, s->dsv);
+    ID3D11DeviceContext_OMSetDepthStencilState(s->ctx, state, 0);
+    ID3D11DeviceContext_OMSetBlendState(s->ctx, blend, NULL, ~0u);
+    ID3D11DeviceContext_RSSetViewports(s->ctx, 1, &all);
+    ID3D11DeviceContext_VSSetConstantBuffers(s->ctx, 0, 3, b);
+    ID3D11DeviceContext_PSSetConstantBuffers(s->ctx, 0, 3, b);
+    ID3D11DeviceContext_PSSetShaderResources(s->ctx, 0, 3, view);
+    ID3D11DeviceContext_PSSetSamplers(s->ctx, 0, 2, sampler);
+    GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&sm.dust + 8);
+    look(s->ctx, &g_before);
+    GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    look(s->ctx, &g_seen);
+    if (memcmp(&g_before, &g_seen, sizeof g_before)) rt.same_state = 0;
+    give_context_back(s->ctx, &kept);
+    DROP(b[0]); DROP(b[2]); DROP(view[2]); DROP(sampler[0]); DROP(sampler[1]); DROP(state); DROP(blend); DROP(target);
 }
 
 static void tear(scene* s, int w, int h)
@@ -342,6 +473,7 @@ static void small_draw(scene* s)
     if (sm.bend) bend(s, w, h);
     if (sm.ray) { rays(s, w, h); occlude(s, w, h); }
     if (sm.tears) tear(s, w, h);
+    if (sm.dusty) dust(s, w, h);
     ID3D11DeviceContext_OMSetRenderTargets(s->ctx, 1, &s->hdr, s->dsv);
     GAME(set_state_t, 0x134)(&g_renderer, NULL, (char*)&rt.other + 8);
     GAME(game_draw_t, 0x1FC)(&g_renderer, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -567,6 +699,7 @@ static void small_open(scene* s, UINT w, UINT h)
             if (FAILED(ID3D11Device_CreateTexture2D(s->dev, &nd, &data, &t)) || FAILED(ID3D11Device_CreateShaderResourceView(s->dev, (ID3D11Resource*)t, NULL, &sm.noise))) exit(1);
             ID3D11Texture2D_Release(t);
         }
+        dust_open(s);
         rv = occlusion_code();
         sm.occlusion = (char*)make_shader(0x40, CODE(rv));
         ID3D10Blob_Release(rv);
@@ -593,7 +726,7 @@ static void small_close(scene* s)
     int i;
     rt_switch(2);
     for (i = 0; i < 6; i++) { draw_shot(s, next_shot(cam.now->e)); }
-    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.ssao_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout); DROP(sm.tear.vs); DROP(sm.tear.ps); DROP(sm.noise); if (sm.occlusion) IUnknown_Release((IUnknown*)(sm.occlusion - 4)); sm.occlusion = NULL;
+    DROP(sm.shafts); DROP(sm.shafts_view); DROP(sm.read_shafts); DROP(sm.read_depth); DROP(sm.cube); DROP(sm.corner_vs); DROP(sm.distort.ps); DROP(sm.lens.ps); DROP(sm.shafts_like.ps); DROP(sm.ssao_like.ps); DROP(sm.rays.vs); DROP(sm.rays.ps); DROP(sm.rays.layout); DROP(sm.tear.vs); DROP(sm.tear.ps); DROP(sm.noise); DROP(sm.dust.vs); DROP(sm.dust.ps); DROP(sm.specks); DROP(sm.mist); if (sm.occlusion) IUnknown_Release((IUnknown*)(sm.occlusion - 4)); sm.occlusion = NULL;
     cam_close(s);
 }
 
@@ -857,6 +990,105 @@ static int tear_in(const char* mode, int w, int h)
 
 static int tear_dlaa(void) { return tear_in("DLAA", 768, 432); }
 static int tear_quality(void) { return tear_in("Quality", 512, 288); }
+
+// ---- the dust in a light shaft ------------------------------------------
+
+// Color i of the shaft's dust at a place of the picture. 0: too near to the edge of a speck to say.
+static int dust_at(double x, double y, int i, double* out)
+{
+    int k;
+    *out = 0;
+    for (k = 0; k < 2; k++) {
+        double u = (x * k_tiles[k * 2] + sm.slide[k * 2]) * 32, v = (y * k_tiles[k * 2 + 1] + sm.slide[k * 2 + 1]) * 32;
+        if (fabs(u - floor(u + 0.5)) < 0.03 || fabs(v - floor(v + 0.5)) < 0.03) return 0;
+        *out += sm.speck[1][(((int)floor(v) & 31) * 32 + ((int)floor(u) & 31)) * 4 + i] / 255.0;
+    }
+    *out *= DUST_STRONG * k_dust_color[i];
+    return 1;
+}
+
+typedef struct { double worst, hidden, clean, most; int looked; } dust_look;
+
+// The finished picture against the game's own shaft at full size, moved by the jitter; and what DLSS got.
+static dust_look look_at_dust(scene* s, int w, int h, const double jitter[2])
+{
+    dust_look l = { 0 };
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11Texture2D* slot;
+    int x, y, i, W = (int)s->w, H = (int)s->h;
+    ID3D11DeviceContext_CopyResource(s->ctx, (ID3D11Resource*)rt.read, (ID3D11Resource*)s->hdrCopy);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) exit(1);
+    for (y = 8; y < H - 8; y++) for (x = 8; x < W - 8; x++) for (i = 0; i < 3; i++) {
+        double got = texel_of(&m, x, y, i), want;
+        if (x < W / 2 - 4) { l.hidden = max(l.hidden, fabs(got - DUST_UNDER)); continue; }
+        if (x < W / 2 + 4 || !dust_at((x + 0.5 - jitter[0]) / W, (y + 0.5 - jitter[1]) / H, i, &want)) continue;
+        l.worst = max(l.worst, fabs(got - DUST_UNDER - DUST_MIST * k_dust_color[i] - want) - want / (i == 2 ? 32 : 64));   // the plugin's texture has 6 bits, 5 for blue
+        l.most = max(l.most, want);
+        l.looked++;
+    }
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
+    slot = ((ID3D11Texture2D* (__cdecl*)(int))(void*)GetProcAddress(g_plugin, "dlaa_roundtrip_texture"))(0);
+    if (!slot) { l.clean = 1; return l; }
+    ID3D11DeviceContext_CopySubresourceRegion(s->ctx, (ID3D11Resource*)rt.read, 0, 0, 0, 0, (ID3D11Resource*)slot, 0, NULL);
+    if (FAILED(ID3D11DeviceContext_Map(s->ctx, (ID3D11Resource*)rt.read, 0, D3D11_MAP_READ, 0, &m))) exit(1);
+    for (y = 4; y < h - 4; y++) for (x = w / 2 + 4; x < w - 4; x++) for (i = 0; i < 3; i++)
+        l.clean = max(l.clean, fabs(texel_of(&m, x, y, i) - DUST_UNDER - DUST_MIST * k_dust_color[i]));
+    ID3D11DeviceContext_Unmap(s->ctx, (ID3D11Resource*)rt.read, 0);
+    return l;
+}
+
+static int dust_in(const char* mode, int w, int h, int on)
+{
+    enum { W = 768, H = 432 };
+    static const double still[2] = { 0, 0 };
+    char text[64];
+    scene s;
+    eye e = look_from(500, 100, 0, 0.4, 0.1, 82, W, H);
+    dust_look l = { 0 };
+    int i, ready = 0, moved = 0;
+    game_build();
+    sprintf_s(text, sizeof text, "debug_copy=1\nmode=%s\ndust=%d", mode, on);
+    small_ini(0, text);
+    load_plugin();
+    small_open(&s, W, H);
+    sm.dusty = 1;
+    for (i = 0; i < 1500 && !ready; i++) { small_frame(&s, next_shot(e)); ready = rt_state() == RT_READY && cam.sent && (int)cam.now->w == w && i > 3; Sleep(5); }
+    check("the helper gets ready", ready);
+    rt.same_state = 1;
+    for (i = 0; i < 5; i++) {
+        dust_look one;
+        small_frame(&s, next_shot(e));
+        moved += has_jitter(cam.now);
+        one = look_at_dust(&s, w, h, on ? still : cam.now->jitter);
+        l.worst = max(l.worst, one.worst); l.hidden = max(l.hidden, one.hidden); l.clean = max(l.clean, one.clean); l.most = max(l.most, one.most);
+        l.looked += one.looked;
+    }
+    printf("        five frames, %d places: off by at most %.4f where the dust gives up to %.2f; %.5f where something is in front; the picture for DLSS is off by %.4f\n", l.looked, l.worst, l.most, l.hidden, l.clean);
+    check("the picture had jitter, and there was dust to look at", moved == 5 && l.looked > 300000 && l.most > 0.2);
+    if (!on) {
+        check("switched off: DLSS gets the shaft as the game draws it", l.clean > 0.1 && l.worst < 0.002 && l.hidden < 0.0005 && !log_has("dust:"));
+        sm.dusty = 0;
+        small_close(&s);
+        return g_failed;
+    }
+    check("DLSS gets the shaft without its dust, the mist is still there", l.clean < 0.001);
+    check("the finished picture has the game's own dust at full size, without jitter, and as sharp", l.worst < 0.002);
+    check("no dust where something is in front of the shaft", l.hidden < 0.0005);
+    check("the game's state after its draw is as before", rt.same_state && log_has("keeps its dust"));
+    sm.no_insert_point = 1;
+    for (i = 0; i < 3; i++) small_frame(&s, next_shot(e));
+    l = look_at_dust(&s, w, h, cam.now->jitter);
+    printf("        without the insert point: off by %.4f\n", l.worst);
+    check("without the insert point the game's draw is left alone", w != W || l.worst < 0.002);
+    sm.no_insert_point = 0;
+    sm.dusty = 0;
+    small_close(&s);
+    return g_failed;
+}
+
+static int dust_dlaa(void) { return dust_in("DLAA", 768, 432, 1); }
+static int dust_quality(void) { return dust_in("Quality", 512, 288, 1); }
+static int dust_off(void) { return dust_in("DLAA", 768, 432, 0); }
 
 static int small_quality(void)
 {

@@ -46,6 +46,7 @@ static void __fastcall set_texture(void* r, void* edx, void* shader, UINT slot, 
 }
 
 void texture_bias_set(float levels) { g_bias = levels; }
+float texture_bias_now(void) { return o_set_texture ? g_bias : 0; }   // without the hook no texture has it
 
 void texture_bias_hook(void)
 {

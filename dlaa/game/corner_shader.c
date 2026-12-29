@@ -541,3 +541,63 @@ void* corner_static_clean(const void* code, UINT size, UINT width, UINT height, 
     free(clean);
     return corner;
 }
+
+// Dust in a light shaft: two layers of one picture that slide, added to a mist that is two reads of another:
+//   add  D.xyz, D, E          the layers
+//   mul  D.xyz, D, a constant how strong
+//   mad  X.xyz, M, N, D       mist * mist + dust; at most 8 instructions later
+// Without the dust the last one becomes a mul, without the mist a mov, filled up with nop. All that follows multiplies, but
+// for a colour that the editor adds to what is selected, which is 0 in the game.
+enum { OP_ADD = 0, OP_MOV = 54, OP_NOP = 58 };
+#define DST_XYZ 0x00100072u
+#define SRC_XYZX 0x00100246u
+
+// Where the "mad" starts, 0 for any other shader.
+UINT corner_dust_find(const void* code, UINT size)
+{
+    unsigned char* p = (unsigned char*)code;
+    slots s;
+    UINT count, at, length, found = 0, sum = ~0u, dust = ~0u, since = 0;
+    const UINT* t;
+    // It has to fade in front of the scene by itself.
+    if (!read_slots(p, size, &s) || s.screen[1] == ~0u) return 0;
+    p = instructions_of(p, size, &count);
+    if (!p) return 0;
+    t = (const UINT*)p;
+    for (at = 2; at < count; at += length, since++) {
+        const UINT *i = t + at, op = i[0] & 0x7FF;
+        length = op == OP_CUSTOM ? (at + 1 < count ? i[1] : 0) : (i[0] >> 24) & 127;
+        if (!length || length > count - at) return 0;
+        if (op == OP_ADD && length == 7 && i[1] == DST_XYZ && i[3] == SRC_XYZX && i[5] == SRC_XYZX && i[2] == i[4]) sum = i[2];
+        else if (op == OP_MUL && length == 8 && i[1] == DST_XYZ && i[3] == SRC_XYZX && i[2] == i[4] && i[2] == sum && ((i[5] >> 12) & 0xFF) == IS_CONSTANT) { dust = sum; sum = ~0u; since = 0; }
+        else {
+            sum = ~0u;
+            if (op != OP_MAD || length != 9 || i[1] != DST_XYZ || i[7] != SRC_XYZX || i[8] != dust || since > 8) continue;
+            if (((i[3] >> 12) & 0xFF) != IS_TEMP || ((i[5] >> 12) & 0xFF) != IS_TEMP || i[3] >> 31 || i[5] >> 31) continue;
+            if (found) return 0;
+            found = (UINT)((const unsigned char*)i - (const unsigned char*)code);
+        }
+    }
+    return found;
+}
+
+void* corner_dust_part(const void* code, UINT size, int dust)
+{
+    UINT h[4], at = corner_dust_find(code, size), i[9], k;
+    unsigned char* out;
+    if (!at) return NULL;
+    checksum((const unsigned char*)code, size, h);
+    if (memcmp(h, (const unsigned char*)code + 4, sizeof h)) return NULL;
+    out = (unsigned char*)malloc(size);
+    if (!out) return NULL;
+    memcpy(out, code, size);
+    memcpy(i, out + at, sizeof i);
+    if (dust) { i[3] = i[7]; i[4] = i[8]; }
+    k = dust ? 5 : 7;
+    i[0] = (i[0] & ~(0x7FFu | LENGTH(127))) | (dust ? OP_MOV : OP_MUL) | LENGTH(k);
+    for (; k < 9; k++) i[k] = OP_NOP | LENGTH(1);
+    memcpy(out + at, i, sizeof i);
+    checksum(out, size, h);
+    memcpy(out + 4, h, sizeof h);
+    return out;
+}

@@ -15,6 +15,7 @@
 #include "roundtrip.h"
 #include "shader_store.h"
 #include "small_scene.h"
+#include "shaft_dust.h"
 #include "tear_static.h"
 #include <d3d11.h>
 #include <intrin.h>
@@ -193,7 +194,7 @@ static void before_draw(renderer* r, const char* draw)
 static void __fastcall set_state(renderer* r, void* edx, char* state)
 {
     void* shader = NULL;
-    int material = -1, distortion = 0, tear = -1, occlusion = 0;
+    int material = -1, distortion = 0, tear = -1, dust = -1, occlusion = 0;
     UINT size[2];
     float jitter[2];
     if (state && (!g_done || g_shafts) && roundtrip_wanted()) {
@@ -204,11 +205,13 @@ static void __fastcall set_state(renderer* r, void* edx, char* state)
             occlusion = !g_done && g_cfg.occlusion && hash == g_cfg.occlusion_shader[2];
             if (!g_done && g_cfg.materials) material = shaders_uses_place(shader);
             if (!g_done && g_cfg.tears && camera_seen()) tear = shaders_tear(shader);
+            if (!g_done && g_cfg.dust && camera_seen()) dust = shaders_dust(shader);
             if (g_done ? hash != g_cfg.shafts_shader && hash != g_cfg.shafts_shader2 : hash != g_cfg.rt_shader) shader = NULL;
         }
     }
     g_next = shader;
     tear_shader(tear);
+    dust_shader(dust);
     // The vertex shader is at + 0x38.
     if (g_cfg.characters || g_cfg.things) {
         void* vertex = state && !g_done && roundtrip_wanted() && camera_seen() ? *(void**)(state - 8 + 0x38) : NULL;
@@ -238,6 +241,18 @@ static int begin_tear(ID3D11DeviceContext* c)
     return 0;
 }
 
+static int begin_dust(ID3D11DeviceContext* c)
+{
+    UINT size[2] = { g_width, g_height };
+    float jitter[2] = { 0, 0 };
+    camera now;
+    int cut;
+    if (!camera_small(&size[0], &size[1], jitter) && camera_current(&now, &cut)) memcpy(jitter, now.jitter, sizeof jitter);
+    __try { return dust_begin(c, size[0], size[1], g_width, g_height, jitter); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { g_cfg.dust = 0; logf_("dust: an exception, DLSS softens it"); }
+    return 0;
+}
+
 // Index buffer, type (0: triangles), base vertex, lowest index, vertices, start, number of triangles, ...
 static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i)
 {
@@ -252,6 +267,14 @@ static void __fastcall draw(renderer* r, void* edx, void* a, void* b, void* c, v
             o_draw(r, edx, a, b, c, d, e, f, g, h, i);
         }
         __finally { tear_end(); }
+    }
+    else if (dust_expected() && r->context && begin_dust(r->context)) {
+        __try {
+            o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+            dust_next();
+            o_draw(r, edx, a, b, c, d, e, f, g, h, i);
+        }
+        __finally { dust_end(); }
     }
     else o_draw(r, edx, a, b, c, d, e, f, g, h, i);
     if (g_back) after_draw(r);
@@ -289,6 +312,7 @@ void insert_point_frame_end(UINT width, UINT height)
     g_height = height;
     drop_depth_buffer();
     tear_frame_end();
+    dust_frame_end();
     camera_frame_end(width, height);
 }
 

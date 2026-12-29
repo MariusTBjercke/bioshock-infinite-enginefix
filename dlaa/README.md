@@ -192,6 +192,9 @@ is downloaded by the player. The helper's base, dsf-enhanced, is MIT and must be
 **Tears** (`game/tear_static.c`, `tears=1`). The TV static on things from Elizabeth's tears is kept out of DLSS and put on the finished
 picture. [How](../docs/dlaa-upscaling.md)
 
+**Dust in light shafts** (`game/shaft_dust.c`, `dust=1`). The dust is a picture that slides over the shaft, without motion vectors, so
+DLSS washed it out. It is kept out of DLSS, drawn at full size and added to the finished picture. [How](../docs/dlaa-upscaling.md)
+
 **Infinite Advanced Configurator** (`game/configurator.c`, `[compatibility] advanced_configurator=1`). A patch for that mod's VBAO, which
 looks too far when the scene is drawn small: one number in the mod's memory follows the size of the scene and gets its own value
 back afterwards. Only for version 0.1.38, known by its header, the code and the numbers. Without the mod nothing is done or

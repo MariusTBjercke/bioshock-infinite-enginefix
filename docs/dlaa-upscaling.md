@@ -177,6 +177,35 @@ is 66 MB on the card at 3840x2160, from the first tear on. Not covered: what is 
 and the beam (`place * 5` in another way), and fog or smoke in front of the thing does not weaken its static. `[dlaa] tears=0` turns it off.
 Seen in the game by the owner on 2026-12-23, in Quality; tears that are not open yet were not looked at on their own.
 
+**The dust in light shafts** (all modes, `shaft_dust.c`). It is no particles. The shaft is a mesh, added to the scene (blend 1, 1)
+without writing depth. Its shader adds a mist and two layers of a 128 x 128 picture of dust, tiled 30 x 55 and 20 x 32 times, which
+slide at their own speeds. Without depth its pixels have the motion of the wall behind, and two layers cannot share one vector.
+
+A test on the card (2026-12-29, model K, exposure scale 0.1, a made-up wall, grains as large and bright as in a trace of the game, 0.3 and
+1 pixel a frame; the real speed is not known) shows how much of the grains' contrast is left:
+
+| | DLAA | Quality |
+|---|---|---|
+| As it was, with the motion of the wall | 41 to 44 % | 27 to 32 % |
+| With the right vectors | 92 to 101 %, but a tail and up to 1.5 times the light | 85 to 96 %, a longer tail |
+| Kept out of DLSS and added after it | 95 %, no tail | 82 %, no tail |
+
+So the game's draw gets a copy of its shader without the dust, and DLSS sees the mist alone. The same draw goes once more, with the dust
+alone, into a texture of the plugin's own, which is added after DLSS and sharpening. That draw covers the full size in every mode,
+shifted back by the jitter and without the texture bias, so the dust is as with DLSS off; the last line of the table was at the
+small size, with jitter. It has no depth buffer, but the shader reads the scene's depth and fades to nothing before it reaches it.
+
+- **Which shaders:** `add D, D, E`, `mul D, D, constant`, and `mad X, mist, mist, D` at most 8 instructions later. That is so in 3 of 15652
+  shaders with parameters in the packages: `c6fd7cc9649560d3` (`MasterAdditiveTemplate_MAT`, in 104 packages), `c869013269754151` and
+  `d35661d2d65a1afd` (one level each). The three other shaders of that material have the mist alone. The `mad` becomes a `mul` or a `mov`.
+  A colour is added after it, in both parts then. It is 0 in the traces of the first shader; for the third it is not known.
+- **In software** (`dlaa-dust`, `dlaa-dust-quality`): the finished picture is the game's own dust at full size to the precision of the
+  texture (R11G11B10, 33 MB on the card at 3840x2160), and there is none where something stands in front. The same on the card.
+- **Not covered:** smoke, glass or fog drawn after the shaft no longer weakens its dust. The game keeps its shafts off the weapon by the
+  stencil; here only the depth does, so faint dust may show on it inside a shaft.
+- Seen in the game by the owner on 2026-12-29, in Quality: the dust looks right. 7878 shafts in a minute at a steady 71 frames a second.
+- `[dlaa] dust=0` turns it off.
+
 **The game's own ambient occlusion**, for players without Advanced Configurator's VBAO. HDAO (compute shaders `f16641f4b22e2d04`
 and `51d074f41d0be508`, Very High and Ultra) works out where a pixel is in the view with `place * 2 - 1` for the whole target, so
 in a corner the middle of the view was in the wrong place. The plugin replaces the 2 with 2 * full / small (`corner_shader.c`) and
