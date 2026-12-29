@@ -13,6 +13,7 @@
 uintptr_t g_base, g_end;
 void logf_(const char* fmt, ...) { (void)fmt; }
 #include "near_plane.c"
+#include "prompt_icon.c"
 
 #define THREADS 60
 
@@ -118,6 +119,79 @@ static void test_near(void)
     check("near limit: something that is no weapon of this pawn does not count", ask(controller) == 30);
     *(void**)(pawn + PAWN_RIGHT) = (void*)16;
     check("near limit: a bad pointer does no harm", ask(controller) == 30);
+    g_base = 0;
+}
+
+// The game's own code around both calls, with test functions behind them.
+#define CONTROLLER ((void*)0x1234)
+static BYTE g_widget[0x200];
+static int g_did_complete, g_did_update, g_asked, g_menu, g_order;
+
+static void __fastcall fake_completed(BYTE* w) { if (w == g_widget) g_did_complete++; g_order = g_order * 10 + 1; }
+static void __fastcall fake_update(BYTE* w) { if (w == g_widget) g_did_update++; g_order = g_order * 10 + 2; }
+static int __fastcall fake_menu_open(void* controller) { if (controller == CONTROLLER) g_asked++; return g_menu; }
+
+static void jump_to(BYTE* at, const void* f) { at[0] = 0xE9; *(DWORD*)(at + 1) = (DWORD)(uintptr_t)f - (DWORD)(uintptr_t)(at + 5); }
+
+static void test_prompt(void)
+{
+    // The script callback: this in ECX, then the frame (its code pointer at +0x18) and the result.
+    static const BYTE callback[] = {
+        0x56, 0x8B, 0xF1, 0x8B, 0x4C, 0x24, 0x08, 0xFF, 0x41, 0x18, 0x8B, 0x41, 0x18, 0x80, 0x38, 0x41, 0x75, 0x10,
+    };
+    static const BYTE enter[] = { 0x53, 0x57, 0x8B, 0xD9, 0x8B, 0xC2 }, leave[] = { 0x5F, 0x5B, 0xC3 };
+    typedef void (__fastcall *callback_t)(void* self, void* edx, void* frame, void* result);
+    typedef void (__fastcall *hud_t)(void* controller, void* widget);
+    static char code[] = "\x16\x16";
+    static char* frame[8];
+    static BYTE other[0x200];
+    BYTE* p = (BYTE*)VirtualAlloc(NULL, 0xA10000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    callback_t done;
+    hud_t hud;
+    if (!p) { check("memory for the prompt test", 0); return; }
+    g_base = (uintptr_t)p;
+    memcpy(p + 0x66AFC0, callback, sizeof callback);
+    memcpy(p + RVA_CALLED, k_called, sizeof k_called);
+    memcpy(p + RVA_HUD_TICK - sizeof enter, enter, sizeof enter);
+    memcpy(p + RVA_HUD_TICK, k_hud_tick, sizeof k_hud_tick);
+    memcpy(p + RVA_HUD_TICK + sizeof k_hud_tick, leave, sizeof leave);
+    jump_to(p + RVA_COMPLETED, (const void*)fake_completed);
+    jump_to(p + RVA_MENU_OPEN, (const void*)fake_menu_open);
+    jump_to(p + 0xA0F2C0, (const void*)fake_update);
+    done = (callback_t)(void*)(p + 0x66AFC0);
+    hud = (hud_t)(void*)(p + RVA_HUD_TICK - sizeof enter);
+    frame[6] = code;
+
+    p[RVA_CALLED + 8]++;
+    prompt_icon_install();
+    check("prompt: other code is left alone", p[RVA_CALLED + 3] == k_called[3] && p[RVA_HUD_TICK + 9] == k_hud_tick[9]);
+    p[RVA_CALLED + 8]--;
+    done(g_widget, NULL, frame, NULL); frame[6] = code;
+    check("prompt: the game itself does the work at once", g_did_complete == 1);
+    prompt_icon_install();
+
+    hud(CONTROLLER, g_widget);
+    check("prompt: the HUD's tick goes on as before", g_asked == 1 && g_did_update == 1 && g_did_complete == 1);
+    done(g_widget, NULL, frame, NULL); frame[6] = code;
+    check("prompt: not from inside the movie", g_did_complete == 1);
+    g_order = 0;
+    hud(CONTROLLER, g_widget);
+    check("prompt: but in the next tick, before the update", g_did_complete == 2 && g_order == 12);
+    hud(CONTROLLER, g_widget);
+    check("prompt: and only once", g_did_complete == 2 && g_did_update == 3);
+    g_menu = 1;
+    done(g_widget, NULL, frame, NULL); frame[6] = code;
+    hud(CONTROLLER, g_widget);
+    check("prompt: also while the game skips the update", g_did_complete == 3 && g_did_update == 3);
+    g_menu = 0;
+    done(other, NULL, frame, NULL); frame[6] = code;
+    g_order = 0;
+    hud(CONTROLLER, g_widget);
+    hud(CONTROLLER, NULL);
+    check("prompt: a widget that is gone is forgotten", g_order == 2);
+    Sleep(TICK_GONE_MS + 100);
+    done(g_widget, NULL, frame, NULL); frame[6] = code;
+    check("prompt: at once when the HUD does not tick", g_did_complete == 4);
     g_base = 0;
 }
 
@@ -252,6 +326,7 @@ int main(int argc, char** argv)
     check("captions: one endless word", captions_ok(longText, 699));
     test_kept();
     test_near();
+    test_prompt();
     g_go = CreateEventA(NULL, TRUE, FALSE, NULL);
     a = run("without the plugin, default size", 0, 0, 64);
     if (!LoadLibraryA("build\\test\\bioshock_infinite_enginefix.asi")) { printf("cannot load the plugin\n"); return 1; }

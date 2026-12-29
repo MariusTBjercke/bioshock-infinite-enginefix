@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Engine Fix**
+
+- The picture of what Elizabeth offers (a coin, ammo, health) should no longer stay on screen when the use key is pressed just as
+  it appears. `prompt_icon=0` turns it off. Runs well in the game; the rare fault itself could not be provoked.
+
 ## 0.1.3 (2026-12-23)
 
 **DLSS**

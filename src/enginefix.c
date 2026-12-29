@@ -55,6 +55,7 @@ static int cfg_thread_stacks = 1;   // [fixes] thread_stacks
 static int cfg_stack_kb = 1024;     // [fixes] thread_stack_kb
 static int cfg_game_stack_kb = 2048;// [fixes] game_thread_stack_kb
 static int cfg_ui_images = 1;       // [fixes] ui_image_size
+static int cfg_prompt_icon = 1;     // [fixes] prompt_icon
 static int cfg_driver_leak = 1;     // [fixes] driver_leak
 static int cfg_texture_mb = 256;    // [fixes] texture_load_mb
 static int cfg_voxophones = 1;      // [subtitles] voxophones
@@ -147,6 +148,7 @@ static void load_config(void)
     cfg_stack_kb = ini_int("fixes", "thread_stack_kb", 1024);
     cfg_game_stack_kb = ini_int("fixes", "game_thread_stack_kb", 2048);
     cfg_ui_images = ini_int("fixes", "ui_image_size", 1);
+    cfg_prompt_icon = ini_int("fixes", "prompt_icon", 1);
     cfg_driver_leak = ini_int("fixes", "driver_leak", 1);
     cfg_texture_mb = ini_int("fixes", "texture_load_mb", 256);
     cfg_voxophones = ini_int("subtitles", "voxophones", 1);
@@ -544,9 +546,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         logf_(FILE_STEM " %s loaded from %s", ENGINEFIX_VERSION, self);
         build_detect();
         logf_("config: enabled=%d thread_stacks=%d thread_stack_kb=%d game_thread_stack_kb=%d "
-              "driver_leak=%d texture_load_mb=%d ui_image_size=%d voxophones=%d voxophone_color=%06X quicksave=%d save_key=0x%02X load_key=0x%02X keep=%d "
+              "driver_leak=%d texture_load_mb=%d ui_image_size=%d prompt_icon=%d voxophones=%d voxophone_color=%06X quicksave=%d save_key=0x%02X load_key=0x%02X keep=%d "
               "crash_dump=%d memory_log=%d", cfg_enabled, cfg_thread_stacks, cfg_stack_kb,
-              cfg_game_stack_kb, cfg_driver_leak, cfg_texture_mb, cfg_ui_images, cfg_voxophones, cfg_vox_colour, cfg_quicksave, cfg_save_key,
+              cfg_game_stack_kb, cfg_driver_leak, cfg_texture_mb, cfg_ui_images, cfg_prompt_icon, cfg_voxophones, cfg_vox_colour, cfg_quicksave, cfg_save_key,
               cfg_load_key, cfg_keep_save, cfg_crash_dump, cfg_memory_log);
         if (!cfg_enabled) {
             logf_("general: enabled=0 - nothing is changed");
@@ -557,6 +559,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         if (cfg_driver_leak) driver_leak_install();
         if (cfg_texture_mb > 0 && g_build >= 0) texture_queue_install(cfg_texture_mb);
         if (cfg_ui_images && g_build >= 0) ui_images_install();
+        if (cfg_prompt_icon && g_build >= 0) prompt_icon_install();
         if (g_build >= 0) near_plane_install(g_ini);
         if (cfg_voxophones) voxophones_install(cfg_vox_colour);
         if (cfg_quicksave) quicksave_install(cfg_save_key, cfg_load_key, cfg_keep_save, g_dir);

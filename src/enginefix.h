@@ -23,6 +23,9 @@ void voxophones_install(int rgb);
 // ui_images.c: [fixes] ui_image_size. Call after the build is known.
 void ui_images_install(void);
 
+// prompt_icon.c: [fixes] prompt_icon. Call after the build is known.
+void prompt_icon_install(void);
+
 // near_plane.c: [fixes] distant_flicker. Call after the build is known. Keeps the ini path.
 void near_plane_install(const char* ini);
 void near_plane_tick(void);                    // worker thread
